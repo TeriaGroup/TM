@@ -173,6 +173,19 @@ impl Extra {
     pub fn available(&self, index: usize) -> bool {
         self.value(index).is_some()
     }
+    /// Raw counter, in bytes, items or 100 ns ticks as appropriate. Never parse display text.
+    pub fn counter(&self, index: usize) -> Option<u64> {
+        match self.value(index)? {
+            Value::Count(v) | Value::Bytes(v) | Value::Time(v) => Some(v),
+            Value::Text(_) => None,
+        }
+    }
+    pub fn category(&self, index: usize) -> Option<&'static str> {
+        match self.value(index)? {
+            Value::Text(v) => Some(v),
+            _ => None,
+        }
+    }
     pub fn cell(&self, index: usize) -> String {
         self.value(index)
             .map(Value::display)
@@ -305,6 +318,49 @@ pub(super) fn collect(handle: &OwnedHandle) -> Extra {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn raw_diagnostic_counters_preserve_integer_units_and_do_not_confuse_categories() {
+        let x = Extra {
+            gdi: Some(2),
+            user_objects: Some(3),
+            private_working_set: Some(5),
+            base_priority: Some(19),
+            working_set: Some(20),
+            memory: Some(Memory {
+                peak: 4,
+                commit: 6,
+                peak_commit: 7,
+                faults: 8,
+                paged: 9,
+                nonpaged: 10,
+            }),
+            times: Some((11, 12)),
+            io: Some(Io {
+                read: 13,
+                write: 14,
+                other: 15,
+                read_bytes: 16,
+                write_bytes: 17,
+                other_bytes: u64::MAX,
+            }),
+            elevated: Some(false),
+            virtualization: Some(true),
+            architecture: Some(IMAGE_FILE_MACHINE_AMD64),
+            ..Default::default()
+        };
+        for index in 2..=20 {
+            assert_eq!(
+                x.counter(index),
+                Some(if index == 18 { u64::MAX } else { index as u64 })
+            );
+            assert_eq!(x.category(index), None);
+            assert_eq!(Extra::default().counter(index), None);
+        }
+        for (i, text) in [(0, "x64"), (1, "Нет"), (21, "Включена")] {
+            assert_eq!(x.category(i), Some(text));
+            assert_eq!(x.counter(i), None);
+        }
+    }
     #[test]
     fn reads_details_for_current_process() {
         let handle =

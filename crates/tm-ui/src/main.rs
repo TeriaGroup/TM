@@ -2,9 +2,11 @@
 
 mod appearance;
 mod dialogs;
+mod export;
 mod hotspot_cli;
 mod instance;
 mod management;
+mod measures;
 mod performance;
 mod settings;
 mod shell;
