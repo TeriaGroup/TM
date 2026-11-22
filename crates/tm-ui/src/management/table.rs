@@ -111,6 +111,24 @@ pub fn draw<K: PartialEq + Clone + Send + Sync + 'static>(
 }
 
 pub fn sort_rows<K>(rows: &mut [Row<K>], sort: Sort) {
+    if rows.len() < 2 {
+        return;
+    }
+    if rows.iter().all(|r| r.cells[sort.column].number.is_none()) {
+        let key = |r: &Row<K>| {
+            let c = &r.cells[sort.column];
+            c.missing.is_none().then(|| c.text.to_lowercase())
+        };
+        if sort.descending {
+            rows.sort_by_cached_key(|r| std::cmp::Reverse(key(r)));
+        } else {
+            rows.sort_by_cached_key(|r| {
+                let s = key(r);
+                (s.is_none(), s)
+            });
+        }
+        return;
+    }
     rows.sort_by(|a, b| a.cells[sort.column].cmp(&b.cells[sort.column], sort.descending));
 }
 
