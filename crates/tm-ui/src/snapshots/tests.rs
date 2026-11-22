@@ -160,6 +160,77 @@ fn press(k: Key) -> Event {
     }
 }
 #[test]
+fn compare_window_exports_the_filtered_metric_via_accessibility_without_opening_a_process() {
+    let ctx = Context::default();
+    crate::fonts(&ctx);
+    ctx.enable_accesskit();
+    let mut w = Workbench::default();
+    let t = Instant::now();
+    let a = [
+        sample(151, Some(5), Some(10), Some(2)),
+        sample(152, Some(5), Some(10), Some(2)),
+    ];
+    let mut b = a.clone();
+    b[0].threads = 9;
+    b[1].threads = 12;
+    take(&mut w.pair, t, &a);
+    take(&mut w.pair, t + Duration::from_secs(1), &b);
+    let mut query = "pid:151".to_owned();
+    let mut draw = |events| {
+        ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1080., 730.),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    assert!(w.show(ui, &mut query, &b).is_none());
+                });
+            },
+        )
+    };
+    let click = |out: &egui::FullOutput, label: &str| {
+        let target = out
+            .platform_output
+            .accesskit_update
+            .as_ref()
+            .unwrap()
+            .nodes
+            .iter()
+            .rev()
+            .find(|(_, n)| n.role() == Role::Button && n.label() == Some(label))
+            .unwrap()
+            .0;
+        Event::AccessKitActionRequest(ActionRequest {
+            action: Action::Click,
+            target,
+            data: None,
+        })
+    };
+    let out = draw(vec![]);
+    draw(vec![click(&out, "Анализ показаний A/B…")]);
+    let out = draw(vec![]);
+    let out = draw(vec![click(&out, "Копировать JSON")]);
+    let text = out
+        .platform_output
+        .commands
+        .iter()
+        .find_map(|c| match c {
+            egui::OutputCommand::CopyText(s) => Some(s),
+            _ => None,
+        })
+        .unwrap();
+    let j: serde_json::Value = serde_json::from_str(text).unwrap();
+    assert_eq!(j.as_array().unwrap().len(), 1);
+    assert_eq!(j[0]["pid"], 151);
+    assert_eq!(j[0]["metric"], "threads");
+    assert_eq!(j[0]["delta"], 8);
+}
+#[test]
 fn selection_does_not_shift_the_table_and_reused_live_pid_cannot_open_details() {
     let ctx = Context::default();
     crate::fonts(&ctx);

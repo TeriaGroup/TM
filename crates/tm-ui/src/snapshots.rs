@@ -1,4 +1,5 @@
 mod model;
+mod review;
 mod table;
 #[cfg(test)]
 mod tests;
@@ -25,6 +26,7 @@ struct Visible {
 }
 #[derive(Default)]
 pub struct Workbench {
+    review: review::Review,
     pair: Pair,
     filter: Filter,
     sort: Sort,
@@ -231,6 +233,7 @@ impl Workbench {
                 || &v.query != query
         });
         if changed {
+            self.review.invalidate();
             let indices = diff.visible(query, self.filter, self.sort);
             if self
                 .selected
@@ -254,6 +257,14 @@ impl Workbench {
             });
         }
         let indices = &self.visible.as_ref().unwrap().indices;
+        if ui
+            .button("Анализ показаний A/B…")
+            .on_hover_text("Сравнить выбранный счётчик для отфильтрованных экземпляров")
+            .clicked()
+        {
+            self.review.open = true;
+        }
+        self.review.show(ui.ctx(), diff, indices);
         ui.horizontal_wrapped(|ui|{
             ui.small(format!("В обоих: {}   ·   Только B: {}   ·   Только A: {}",diff.both,diff.only_b,diff.only_a));
             if diff.uncertain>0{ui.small(format!("Не сопоставлено PID: {}",diff.uncertain)).on_hover_text("Хотя бы в одном снимке Windows не сообщила однозначное время создания для этого PID. Он исключён из результатов.");}

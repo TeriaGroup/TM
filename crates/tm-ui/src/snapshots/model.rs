@@ -1,3 +1,5 @@
+use crate::measures::{Metric, Number};
+use std::rc::Rc;
 use std::{
     cmp::{Ordering, Reverse},
     collections::{BTreeMap, btree_map::Entry},
@@ -7,6 +9,7 @@ use tm_core::ProcessKey;
 use tm_windows::details::Record;
 
 struct Reading {
+    counters: Rc<[Option<Number>]>,
     key: ProcessKey,
     name: String,
     exe: String,
@@ -28,6 +31,7 @@ impl Capture {
             match by_pid.entry(r.key.pid) {
                 Entry::Vacant(e) => {
                     e.insert(Reading {
+                        counters: Metric::ALL.iter().map(|m| m.read(r)).collect(),
                         key: r.key,
                         name: if r.display_name.is_empty() {
                             r.name.clone()
@@ -63,6 +67,7 @@ impl Presence {
     }
 }
 pub(super) struct Row {
+    pub counters: [Option<Rc<[Option<Number>]>>; 2],
     pub key: ProcessKey,
     pub name: String,
     pub exe: String,
@@ -82,6 +87,7 @@ impl Row {
         let search = format!("{} {}", reading.name, reading.exe).to_lowercase();
         Self {
             key: reading.key,
+            counters: [a.map(|r| r.counters.clone()), b.map(|r| r.counters.clone())],
             name: reading.name.clone(),
             exe: reading.exe.clone(),
             presence,
