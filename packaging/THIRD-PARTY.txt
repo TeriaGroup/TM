@@ -1,0 +1,88 @@
+TM Hardware Sensors for Windows x64
+
+The installer contains the original, unmodified, digitally signed PawnIO
+Setup 2.2.0 from https://github.com/namazso/PawnIO.Setup/releases/tag/2.2.0.
+Its redistribution notice: "This installer can be redistributed unmodified."
+Copyright namazso. It installs the standard signed edition. Driver source
+and license (GPL-2.0-or-later with an interface exception):
+https://github.com/namazso/PawnIO/tree/2.2.0
+
+LibreHardwareMonitorLib 0.9.6, LibreHardwareMonitor contributors (MPL-2.0).
+This is the library, not the Libre Hardware Monitor desktop application.
+https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/tree/v0.9.6
+Its signed PawnIO modules use LGPL-2.1-or-later. The module sources, license,
+and library notices are included in hardware-sources.zip. The DLL is a
+separate, replaceable library.
+https://github.com/namazso/PawnIO.Modules/tree/0.2.2
+
+TM.Hardware.exe also embeds the unmodified signed Nvidia.bin thermal module
+from PawnIO.Modules 0.2.11 (LGPL-2.1-or-later; CapFrameX, Blacktempel).
+Corresponding source, build inputs and license are in hardware-sources.zip.
+https://github.com/namazso/PawnIO.Modules/releases/tag/0.2.11
+
+The TM hotspot reader uses the public 64-bit PawnIOLib client supplied by
+the embedded official PawnIO setup (LGPL-2.1-or-later, Copyright namazso).
+https://github.com/namazso/PawnIO/tree/5cdf470831fdfff3f7f1d06363ca6b230f3bf35a/PawnIOLib
+
+RAMSPDToolkit-NDD 1.4.2 (no default drivers), DiskInfoToolkit 1.1.2,
+BlackSharp.Core 1.0.7, Florian K. (MPL-2.0). Corresponding sources:
+https://github.com/Blacktempel/RAMSPDToolkit/tree/1.4.2
+https://github.com/Blacktempel/DiskInfoToolkit/tree/25319eae5781e75bcf141e844ceab2afe94d40ea
+https://github.com/Blacktempel/BlackSharp/tree/c70b735c6cec123ee8a046ac4a0bc6c606f52cf0
+HIDSharp 2.6.4, Copyright 2010-2025 James F. Bellinger. See HIDSharp-LICENSE.txt.
+Rust dependency license files, including spdr 0.1.2, are in rust-licenses.zip.
+
+System.Memory, System.Buffers, System.Numerics.Vectors,
+System.Runtime.CompilerServices.Unsafe: Copyright (c) .NET Foundation and
+Contributors. https://github.com/dotnet/runtime
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Native GPU telemetry uses the installed Windows display driver's WDDM, NVIDIA
+NVAPI/NVML, AMD ADL/ADLX, Intel Level Zero or Intel Graphics Control Library
+interfaces as available. The vendors' display drivers and monitoring GUIs are
+not redistributed. Intel IGCL interface reference (Intel devices only):
+https://github.com/intel/drivers.gpu.control-library/tree/1db55c364b15649427a71a05d950ab9c1eaf9a07
+Copyright (C) 2025 Intel Corporation
+
+Intel Software License Agreement
+10.07.21
+
+Use and Redistribution. You may use and redistribute Intel’s Control API software and the header files for the Intel® Graphics Control Library (collectively, the “Software”), solely for use on Intel platforms, provided the following conditions are met:
+* Redistributions must reproduce the above copyright notice and the following terms of use in the Software and in the documentation and/or other materials provided with the distribution.
+* Neither the name of Intel nor the names of its suppliers may be used to endorse or promote products derived from this Software without specific prior written permission.
+* No reverse engineering, decompilation, or disassembly of Software provided to you in binary form is permitted.
+
+Third Party Software. The Software may contain Third Party Software. “Third Party Software” is third party software, open source software or other Intel software listed in the “third-party-software.txt” or other similarly named text file that is included with the Software. Third Party Software, even if included with the distribution of the Software, may be governed by separate license terms, including without limitation, third party license terms, open source software notices and terms, and/or other Intel software license terms. These separate license terms solely govern your use of the Third Party Software.
+
+Ownership. Title to the Software and all copies remain with Intel or its suppliers.
+
+DISCLAIMER. THIS SOFTWARE IS PROVIDED "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NON-INFRINGEMENT ARE DISCLAIMED. THIS SOFTWARE IS NOT INTENDED FOR USE IN SYSTEMS OR APPLICATIONS WHERE FAILURE OF THE SOFTWARE MAY CAUSE PERSONAL INJURY OR DEATH AND YOU AGREE THAT YOU ARE FULLY RESPONSIBLE FOR ANY CLAIMS, COSTS, DAMAGES, EXPENSES, AND ATTORNEYS’ FEES ARISING OUT OF ANY SUCH USE, EVEN IF ANY CLAIM ALLEGES THAT INTEL WAS NEGLIGENT REGARDING THE DESIGN OR MANUFACTURE OF THE SOFTWARE.
+
+LIMITATION OF LIABILITY; INDEMNITY. IN NO EVENT WILL INTEL BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE. YOU AGREE TO INDEMNIFY, DEFEND, AND HOLD INTEL HARMLESS AGAINST ANY CLAIMS, DAMAGES, AND EXPENSES RESULTING FROM YOUR USE OR UNAUTHORIZED USE OF THE SOFTWARE.
+
+No support. Intel may make changes to the Software, at any time without notice, and is not obligated to support, update or provide training for the Software.
+
+Termination. Your right to use the Software is terminated immediately in the event of your breach of this agreement.
+
+Feedback. Should you provide Intel with comments, modifications, corrections, enhancements or other input (“Feedback”) related to the Software Intel will be free to use, disclose, reproduce, license or otherwise distribute or exploit the Feedback in its sole discretion without any obligations or restrictions of any kind, including without limitation, intellectual property rights or licensing obligations.
+
+Compliance with laws. You agree to comply with all applicable laws and regulations governing your use, transfer, import or export (or prohibition thereof) of the Software.
+
+Governing law. All disputes will be governed by the laws of the United States of America and the State of Delaware without reference to conflict of law principles and subject to the exclusive jurisdiction of the state or federal courts sitting in the State of Delaware, and each party agrees that it submits to the personal jurisdiction and venue of those courts and waives any objections. The United Nations Convention on Contracts for the International Sale of Goods (1980) is specifically excluded and will not apply to the Software.
+
+Severability. The parties intend that if a court holds that any provision of this agreement is invalid or unenforceable under applicable law, the court will modify the provision to the minimum extent necessary to make it valid and enforceable or sever and delete the provision from this agreement. Any change to or deletion of a provision of this agreement under this Section will not affect the validity or enforceability of the remainder of this agreement, which will continue in full force and effect.

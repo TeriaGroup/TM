@@ -1,0 +1,13 @@
+[workspace]
+members = ["crates/tm-core", "crates/tm-windows", "crates/tm-fluent", "crates/tm-ui"]
+default-members = ["crates/tm-ui"]
+resolver = "2"
+
+[workspace.package]
+version = "0.11.4"
+edition = "2024"
+
+[workspace.dependencies]
+tm-core = { path = "crates/tm-core" }
+tm-windows = { path = "crates/tm-windows" }
+windows-sys = "0.61.2"

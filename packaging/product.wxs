@@ -1,0 +1,40 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="TM Task Manager" Manufacturer="DUFA14" Version="$(Version)"
+           UpgradeCode="CF0C9A4E-C25C-4914-AA6B-F0C467289FFE" Scope="perMachine" InstallerVersion="500" Codepage="1251">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of TM is already installed."/>
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high"/>
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="AppDir" Name="TM Task Manager">
+        <Directory Id="SensorsDir" Name="sensors"/>
+        <Directory Id="NoticesDir" Name="licenses"/>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder"><Directory Id="LinksDir" Name="TM Task Manager"/></StandardDirectory>
+    <Component Id="App" Directory="AppDir" Guid="712B5F22-1870-4252-AF11-722F2B6E8A94">
+      <File Id="TaskManager" Source="$(Stage)\task-manager.exe" KeyPath="yes"/>
+    </Component>
+    <Component Id="HardwareService" Directory="SensorsDir" Guid="0CB5AA9A-CC3E-4AA9-B902-50811EC254AD">
+      <File Id="SensorHost" Source="$(Stage)\sensors\TM.Hardware.exe" KeyPath="yes"/>
+      <ServiceInstall Id="InstallSensorService" Name="TMHardwareSensors" DisplayName="TM Hardware Sensors"
+          Description="Publishes read-only hardware measurements for TM Task Manager." Type="ownProcess"
+          Account="LocalSystem" Start="auto" ErrorControl="normal" Vital="yes"/>
+      <ServiceControl Id="RunSensorService" Name="TMHardwareSensors" Start="install" Stop="both" Remove="uninstall" Wait="yes"/>
+    </Component>
+    <Component Id="StartMenu" Directory="LinksDir" Guid="05247E94-6B42-43F2-B51F-20444EF6A1E4">
+      <!-- Windows Installer encodes Ctrl+Alt+T as (HOTKEYF_CONTROL | HOTKEYF_ALT) << 8 | VK_T. -->
+      <Shortcut Id="StartTM" Name="TM Task Manager" Target="[#TaskManager]" WorkingDirectory="AppDir"
+                DisplayResourceDll="[#TaskManager]" DisplayResourceId="201" Hotkey="1620"
+                Description="Открыть диспетчер задач TM с правами администратора"/>
+      <RemoveFolder Id="RemoveMenu" On="uninstall"/>
+      <RegistryValue Root="HKLM" Key="Software\DUFA14\TM" Name="Installed" Type="integer" Value="1" KeyPath="yes"/>
+    </Component>
+    <Component Id="ShellLaunch" Directory="AppDir" Guid="561E947D-FD4F-4862-BAD5-C88193E5640B" Bitness="always64">
+      <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\App Paths\tm-taskmgr.exe"
+                     Type="string" Value="[#TaskManager]" KeyPath="yes"/>
+    </Component>
+    <Feature Id="Complete" Title="TM Task Manager">
+      <ComponentRef Id="App"/><ComponentRef Id="HardwareService"/><ComponentRef Id="StartMenu"/><ComponentRef Id="ShellLaunch"/>
+      <ComponentGroupRef Id="Payload"/>
+    </Feature>
+  </Package>
+</Wix>

@@ -1,0 +1,108 @@
+mod hwinfo;
+mod publisher;
+mod vendors;
+use super::{Kind, Resource, Unit, pdh::Values};
+use crate::installation::program_files;
+pub(super) use publisher::Reader;
+pub(super) use vendors::Drivers;
+
+pub(super) fn processor(r: &mut Resource, precise: Values, mut zones: Values) {
+    for (id, t) in precise {
+        if (1731.5..=4731.5).contains(&t) {
+            zones.insert(id, t / 10.);
+        }
+    }
+    for (id, k) in zones {
+        if !id.is_empty() && !id.eq_ignore_ascii_case("_Total") && (173.15..=473.15).contains(&k) {
+            r.add(
+                &format!(
+                    "Термозона ACPI · {}",
+                    id.strip_prefix(r"\_TZ.").unwrap_or(&id)
+                ),
+                Unit::Celsius.format(Some(k - 273.15)),
+            );
+        }
+    }
+}
+fn text(b: &[u8]) -> String {
+    String::from_utf8_lossy(b.split(|c| *c == 0).next().unwrap_or_default())
+        .trim()
+        .into()
+}
+pub(super) fn extend(
+    resources: &mut [Resource],
+    drivers: &mut Drivers,
+    reader: &mut Reader,
+    hwinfo_fallback: bool,
+) {
+    for r in resources.iter_mut().filter(|r| r.kind == Kind::Gpu) {
+        drivers.sample(r);
+    }
+    reader.sample(resources);
+    if hwinfo_fallback {
+        hwinfo::sample(resources);
+    }
+    for r in resources
+        .iter_mut()
+        .filter(|r| matches!(r.kind, Kind::Cpu | Kind::Gpu | Kind::Npu))
+    {
+        let v = if r.kind == Kind::Cpu {
+            r.diagnostics
+                .sensors
+                .iter()
+                .filter(|s| {
+                    s.series.key.starts_with("cpu-")
+                        && ["-temp", "-tdie"].iter().any(|x| s.series.key.ends_with(x))
+                })
+                .filter_map(|s| s.series.value)
+                .reduce(f64::max)
+        } else {
+            r.diagnostics.get("gpu-temp").and_then(|s| s.series.value)
+        };
+        if let Some((_, s)) = r.details.iter_mut().find(|(k, _)| k == "Температура") {
+            *s = Unit::Celsius.format(v)
+        } else {
+            r.add("Температура", Unit::Celsius.format(v))
+        }
+        if r.kind == Kind::Gpu {
+            // An engine reading is still useful if the driver doesn't expose a Vcore rail.
+            let no_core = r.diagnostics.get("gpu-core-v").is_none();
+            r.details.extend(
+                r.diagnostics
+                    .sensors
+                    .iter()
+                    .filter(|s| {
+                        (no_core
+                            && s.series.key.starts_with("gpu-wddm-")
+                            && s.series.unit == Unit::Volts)
+                            || s.series.key.starts_with("gpu-temp-physical-")
+                    })
+                    .map(|s| (s.series.label.clone(), s.series.unit.format(s.series.value))),
+            );
+            for (key, label, unit) in [
+                ("gpu-hotspot", "Hotspot GPU", Unit::Celsius),
+                ("gpu-core-v", "Напряжение ядра GPU", Unit::Volts),
+            ] {
+                r.add(
+                    label,
+                    unit.format(r.diagnostics.get(key).and_then(|s| s.series.value)),
+                );
+            }
+            let mut inputs = r.diagnostics.connector_inputs().peekable();
+            if inputs.peek().is_some() {
+                r.details.extend(
+                    inputs.map(|s| (s.series.label.clone(), Unit::Volts.format(s.series.value))),
+                );
+            } else {
+                r.details.push((
+                    "Напряжение разъёма питания".into(),
+                    if r.diagnostics.known_integrated_gpu() {
+                        "Не применимо · встроенная графика".into()
+                    } else {
+                        Unit::Volts.format(None)
+                    },
+                ));
+            }
+        }
+    }
+}

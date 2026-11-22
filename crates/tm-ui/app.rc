@@ -1,0 +1,35 @@
+#pragma code_page(65001)
+#include <winver.h>
+#include "tm-version.h"
+1 24 "tm-application.manifest"
+101 ICON "app.ico"
+STRINGTABLE
+BEGIN
+    201 "Диспетчер задач TM"
+END
+
+1 VERSIONINFO
+FILEVERSION TM_VERSION
+PRODUCTVERSION TM_VERSION
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "041904B0"
+        BEGIN
+            VALUE "FileDescription", "Диспетчер задач TM\0"
+            VALUE "FileVersion", TM_VERSION_TEXT
+            VALUE "InternalName", "task-manager\0"
+            VALUE "OriginalFilename", "task-manager.exe\0"
+            VALUE "ProductName", "TM Task Manager\0"
+            VALUE "ProductVersion", TM_VERSION_TEXT
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x419, 1200
+    END
+END

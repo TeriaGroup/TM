@@ -1,0 +1,68 @@
+// TM's one-way hardware publisher. The GUI can request a refresh, never a hardware operation.
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+using System.ServiceProcess;
+using System.Threading;
+
+namespace TM.Hardware {
+    internal sealed class Host : ServiceBase {
+        internal const string ServiceId = "TMHardwareSensors";
+        internal const string GlobalName = @"Global\Dufa.TM.Sensors.v1";
+        [DllImport("kernel32.dll",SetLastError=true)] static extern bool SetDefaultDllDirectories(uint flags);
+        readonly ManualResetEvent stop = new ManualResetEvent(false);
+        Thread worker;
+        Host() { ServiceName = ServiceId; CanStop = true; AutoLog = false; }
+        protected override void OnStart(string[] args) {
+            worker = new Thread(delegate() { Publish(GlobalName, true, null); });
+            worker.IsBackground = true;
+            worker.Start();
+        }
+        protected override void OnStop() { stop.Set(); if (worker != null) worker.Join(3500); }
+        static bool Admin { get { return new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator); } }
+        void Publish(string name, bool service, Process parent) {
+            using(var collector=new Collector(service,!service)) {
+                Thread die=null;
+                if(service) {
+                    die=new Thread(delegate(){
+                        try {SensorEndpoint.Run(name+".Hotspot",true,stop,()=>true,collector.ReadHotspot);}
+                        catch(IOException){} catch(UnauthorizedAccessException){} catch(WaitHandleCannotBeOpenedException){}
+                    });
+                    die.IsBackground=true;
+                    die.Start();
+                }
+                try {
+                    SensorEndpoint.Run(name,service,stop,()=>parent==null || !parent.HasExited,collector.Read);
+                } finally {
+                    if(die!=null){stop.Set();die.Join();}
+                }
+            }
+        }
+        static int Main(string[] args) {
+            try {
+                if(!SetDefaultDllDirectories(0x200 | 0x800)) return 1; // application directory and System32
+                if(args.Length==1 && args[0]=="--once") {
+                    using(var c=new Collector(Admin,true)) {
+                        c.Read(); Thread.Sleep(1100);
+                        c.WaitForInventory(25000);
+                        Console.OpenStandardOutput().WriteWithNewline(SensorWire.Encode(c.Read()));
+                    }
+                } else if(args.Length==2 && args[0]=="--user") {
+                    int pid;
+                    var installed=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"TM Task Manager","sensors");
+                    if((Admin && !String.Equals(AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\'),installed,StringComparison.OrdinalIgnoreCase)) ||
+                       !int.TryParse(args[1],out pid) || pid<=0) return 2;
+                    using(var parent=Process.GetProcessById(pid))
+                    using(var h=new Host()) h.Publish(@"Local\Dufa.TM.Sensors.v1."+pid,false,parent);
+                } else if(args.Length==0) ServiceBase.Run(new Host());
+                else return 2;
+                return 0;
+            } catch(Exception e) { Console.Error.WriteLine(e.GetType().Name+": "+e.Message); return 1; }
+        }
+    }
+    internal static class Output {
+        public static void WriteWithNewline(this Stream stream, byte[] data) { stream.Write(data,0,data.Length);stream.WriteByte(10);stream.Flush(); }
+    }
+}

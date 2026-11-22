@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<WixLocalization Culture="ru-ru" Language="1049" xmlns="http://wixtoolset.org/schemas/v4/wxl">
+  <String Id="Caption" Value="Установка [WixBundleName]"/>
+  <String Id="Title" Value="[WixBundleName]"/>
+  <String Id="CheckingForUpdatesLabel" Value="Проверка обновлений"/>
+  <String Id="UpdateButton" Value="&amp;Обновить до [WixStdBAUpdateAvailable]"/>
+  <String Id="InstallVersion" Value="Версия [WixBundleVersion]"/>
+  <String Id="ConfirmCancelMessage" Value="Прервать установку?"/>
+  <String Id="ExecuteUpgradeRelatedBundleMessage" Value="Предыдущая версия"/>
+
+  <String Id="HelpHeader" Value="Параметры запуска"/>
+  <String Id="HelpText" Value="/install — установить (по умолчанию); /repair — исправить; /uninstall — удалить TM.&#xA;/layout [папка] — сохранить локальную копию установщика.&#xA;/passive — показывать только ход работы; /quiet — без интерфейса.&#xA;/norestart — не перезагружать компьютер.&#xA;/log файл — записать журнал в указанный файл."/>
+  <String Id="HelpCloseButton" Value="&amp;Закрыть"/>
+
+  <String Id="InstallAcceptCheckbox" Value="Я &amp;понимаю риск"/>
+  <String Id="InstallOptionsButton" Value="П&amp;араметры"/>
+  <String Id="InstallInstallButton" Value="&amp;Установить"/>
+  <String Id="InstallCancelButton" Value="&amp;Отмена"/>
+  <UI Control="EulaAcceptCheckbox" X="11" Width="300"/>
+  <UI Control="InstallButton" Width="105"/>
+
+  <String Id="OptionsHeader" Value="Параметры установки"/>
+  <String Id="OptionsLocationLabel" Value="Папка установки:"/>
+  <String Id="OptionsBrowseButton" Value="&amp;Обзор"/>
+  <String Id="OptionsOkButton" Value="О&amp;К"/>
+  <String Id="OptionsCancelButton" Value="&amp;Отмена"/>
+
+  <String Id="ProgressHeader" Value="Ход установки"/>
+  <String Id="ProgressLabel" Value="Компонент:"/>
+  <String Id="OverallProgressPackageText" Value="Подготовка…"/>
+  <String Id="ProgressCancelButton" Value="&amp;Отмена"/>
+  <String Id="ModifyHeader" Value="Обслуживание TM"/>
+  <String Id="ModifyRepairButton" Value="&amp;Исправить"/>
+  <String Id="ModifyUninstallButton" Value="&amp;Удалить"/>
+  <String Id="ModifyCancelButton" Value="&amp;Отмена"/>
+  <UI Control="RepairButton" Width="100"/>
+
+  <String Id="SuccessHeader" Value="Готово"/>
+  <String Id="SuccessCacheHeader" Value="Компоненты сохранены"/>
+  <String Id="SuccessInstallHeader" Value="TM установлен"/>
+  <String Id="SuccessLayoutHeader" Value="Копия установщика готова"/>
+  <String Id="SuccessModifyHeader" Value="Изменения сохранены"/>
+  <String Id="SuccessRepairHeader" Value="Установка TM исправлена"/>
+  <String Id="SuccessUninstallHeader" Value="TM удалён"/>
+  <String Id="SuccessUnsafeUninstallHeader" Value="TM удалён"/>
+  <String Id="SuccessLaunchButton" Value="&amp;Открыть TM"/>
+  <String Id="SuccessRestartText" Value="Перезагрузите компьютер, чтобы завершить установку."/>
+  <String Id="SuccessUninstallRestartText" Value="Перезагрузите компьютер, чтобы завершить удаление."/>
+  <String Id="SuccessRestartButton" Value="&amp;Перезагрузить"/>
+  <String Id="SuccessCloseButton" Value="&amp;Закрыть"/>
+  <UI Control="SuccessRestartButton" Width="114"/>
+
+  <String Id="FailureHeader" Value="Не удалось завершить операцию"/>
+  <String Id="FailureCacheHeader" Value="Не удалось сохранить компоненты"/>
+  <String Id="FailureInstallHeader" Value="Не удалось установить TM"/>
+  <String Id="FailureLayoutHeader" Value="Не удалось сохранить копию установщика"/>
+  <String Id="FailureModifyHeader" Value="Не удалось изменить установку"/>
+  <String Id="FailureRepairHeader" Value="Не удалось исправить установку"/>
+  <String Id="FailureUninstallHeader" Value="Не удалось удалить TM"/>
+  <String Id="FailureUnsafeUninstallHeader" Value="Не удалось удалить TM"/>
+  <String Id="FailureHyperlinkLogText" Value="Подробности ошибки — в &lt;a href=&quot;#&quot;&gt;журнале установки&lt;/a&gt;."/>
+  <String Id="FailureRestartText" Value="Для отката изменений перезагрузите компьютер."/>
+  <String Id="FailureRestartButton" Value="&amp;Перезагрузить"/>
+  <String Id="FailureCloseButton" Value="&amp;Закрыть"/>
+  <UI Control="FailureRestartButton" Width="114"/>
+
+  <String Id="FilesInUseTitle" Value="Файлы используются"/>
+  <String Id="FilesInUseLabel" Value="Эти приложения используют файлы, которые нужно обновить:"/>
+  <String Id="FilesInUseNetfxCloseRadioButton" Value="За&amp;крыть приложения."/>
+  <String Id="FilesInUseCloseRadioButton" Value="За&amp;крыть приложения и попытаться запустить их снова."/>
+  <String Id="FilesInUseDontCloseRadioButton" Value="&amp;Оставить открытыми. Понадобится перезагрузка."/>
+  <String Id="FilesInUseRetryButton" Value="&amp;Повторить"/>
+  <String Id="FilesInUseIgnoreButton" Value="П&amp;ропустить"/>
+  <String Id="FilesInUseExitButton" Value="&amp;Выйти"/>
+</WixLocalization>

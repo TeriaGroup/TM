@@ -1,0 +1,24 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:bal="http://wixtoolset.org/schemas/v4/wxs/bal" xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <Bundle Name="TM Task Manager" Manufacturer="DUFA14" Version="$(Version)"
+          UpgradeCode="357866D4-CA13-449A-A652-C80E74AA3603" Compressed="yes">
+    <BootstrapperApplication>
+      <bal:WixStandardBootstrapperApplication Theme="rtfLicense" LicenseFile="$(Notice)"
+          LocalizationFile="$(SetupStrings)" SuppressOptionsUI="yes"/>
+    </BootstrapperApplication>
+    <util:RegistrySearch Id="ExistingPawn64" Root="HKLM" Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO"
+        Value="DisplayVersion" Variable="Pawn64" Result="value" Bitness="always64"/>
+    <util:RegistrySearch Id="ExistingPawn32" Root="HKLM" Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO"
+        Value="DisplayVersion" Variable="Pawn32" Result="value" Bitness="always32"/>
+    <util:RegistrySearch Id="PawnDriver" Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\PawnIO"
+        Value="Type" Variable="PawnDriverType" Result="value" Bitness="always64"/>
+    <util:FileSearch Id="PawnClient" Path="[ProgramFiles64Folder]PawnIO\PawnIOLib.dll" Variable="PawnClientPresent" Result="exists"/>
+    <Chain>
+      <!-- A shared prerequisite: keep a compatible installed version; never remove it on uninstall. -->
+      <ExePackage Id="SignedHardwareDriver" SourceFile="$(Driver)" PerMachine="yes" Permanent="yes" Vital="yes"
+           InstallArguments="-install -silent" DetectCondition="(Pawn64 AND Pawn64 &gt; v2.2.0) OR (Pawn32 AND Pawn32 &gt; v2.2.0) OR (PawnDriverType = 1 AND PawnClientPresent AND ((Pawn64 AND Pawn64 &gt;= v2.2.0) OR (Pawn32 AND Pawn32 &gt;= v2.2.0)))">
+        <ExitCode Value="3010" Behavior="scheduleReboot"/>
+      </ExePackage>
+      <MsiPackage Id="TaskManager" SourceFile="$(Msi)" Vital="yes"/>
+    </Chain>
+  </Bundle>
+</Wix>
