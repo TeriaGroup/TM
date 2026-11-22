@@ -223,6 +223,38 @@ impl Field {
                 | Self::WorkingSet
         )
     }
+    fn read_number(self, r: &Record) -> Option<f64> {
+        use crate::measures::Metric as M;
+        let m = match self {
+            Self::Cpu => M::Cpu,
+            Self::Memory => M::Ram,
+            Self::Disk => return r.activity.disk.map(Rates::bytes),
+            Self::Network => M::Net,
+            Self::DiskRead => M::DiskRead,
+            Self::DiskWrite => M::DiskWrite,
+            Self::DiskIops => M::Iops,
+            Self::IoRead => M::IoRead,
+            Self::IoWrite => M::IoWrite,
+            Self::WorkingSet => M::Working,
+            Self::Gpu => M::Gpu,
+            Self::Npu => M::Npu,
+            Self::GpuDedicated => M::Vram,
+            Self::GpuShared => M::Shared,
+            Self::GpuTotal => {
+                return r
+                    .graphics
+                    .gpu
+                    .dedicated
+                    .zip(r.graphics.gpu.shared)
+                    .map(|(a, b)| a.saturating_add(b) as f64);
+            }
+            Self::Commit => M::Commit,
+            Self::Threads => M::Threads,
+            Self::Handles => M::Handles,
+            _ => return None,
+        };
+        m.read(r).map(|n| n.value())
+    }
 }
 
 /// Scope of the efficiency indication for this displayed row. Command targets
@@ -595,6 +627,7 @@ struct CachedListing {
 }
 
 pub(super) struct Listing {
+    pub source: Vec<usize>,
     pub families: HashMap<usize, Usage>,
     positions: HashMap<ProcessKey, usize>,
     pub entries: Vec<Entry>,
@@ -604,19 +637,18 @@ pub(super) struct Listing {
 }
 
 impl Listing {
-    fn new(records: &[Record], entries: Vec<Entry>, matched: usize, total: usize) -> Self {
-        let positions = entries
-            .iter()
-            .enumerate()
-            .filter_map(|(position, entry)| match *entry {
-                Entry::Process { index, .. } => Some((records[index].key, position)),
-                Entry::Section(..) => None,
-            })
-            .collect();
+    fn new(records: &[Record], entries: Vec<Entry>, source: Vec<usize>, total: usize) -> Self {
+        let mut positions = HashMap::with_capacity(entries.len());
+        for (position, entry) in entries.iter().enumerate() {
+            if let Entry::Process { index, .. } = *entry {
+                positions.insert(records[index].key, position);
+            }
+        }
         Self {
             families: HashMap::new(),
             entries,
-            matched,
+            matched: source.len(),
+            source,
             total,
             positions,
         }
@@ -703,6 +735,8 @@ impl Branch {
     }
 }
 pub(super) struct TableState {
+    parsed: (String, super::query::Query),
+    pub analysis: super::analytics::Panel,
     pub branch: Option<Branch>,
     pub filter: QuickFilter,
     pub view: super::workspace::Options,
@@ -726,9 +760,9 @@ pub(super) struct TableState {
 }
 
 impl TableState {
-    pub fn new(details: bool) -> Self {
-        let columns = if details {
-            vec![
+    pub fn standard_columns(details: bool) -> &'static [Field] {
+        if details {
+            &[
                 Field::Name,
                 Field::Pid,
                 Field::User,
@@ -737,7 +771,7 @@ impl TableState {
                 Field::Description,
             ]
         } else {
-            vec![
+            &[
                 Field::Name,
                 Field::Status,
                 Field::Cpu,
@@ -747,9 +781,14 @@ impl TableState {
                 Field::Disk,
                 Field::Network,
             ]
-        };
+        }
+    }
+    pub fn new(details: bool) -> Self {
+        let columns = Self::standard_columns(details).to_vec();
         Self {
             branch: None,
+            parsed: Default::default(),
+            analysis: Default::default(),
             filter: QuickFilter::All,
             view: Default::default(),
             pins: Default::default(),
@@ -857,9 +896,15 @@ impl TableState {
             b.members = lineage::branch(records, b.key);
             b.snapshot = Some(snapshot);
         }
+        if self.parsed.0 != query {
+            self.parsed.0.clear();
+            self.parsed.0.push_str(query);
+            self.parsed.1 = super::query::Query::new(query);
+        }
         let result = Rc::new(self.build_listing(
             records,
             query,
+            &self.parsed.1,
             details,
             self.branch.as_ref().map(|b| b.members.as_slice()),
         ));
@@ -956,22 +1001,33 @@ impl TableState {
             .branch
             .as_ref()
             .map(|b| lineage::branch(records, b.key));
-        self.build_listing(records, query, details, scope.as_deref())
+        self.build_listing(
+            records,
+            query,
+            &super::query::Query::new(query),
+            details,
+            scope.as_deref(),
+        )
+    }
+    pub fn query_error(&self) -> Option<&str> {
+        self.parsed.1.invalid_field()
     }
 
     fn build_listing(
         &self,
         records: &[Record],
-        query: &str,
+        text: &str,
+        query: &super::query::Query,
         details: bool,
         scope: Option<&[usize]>,
     ) -> Listing {
-        let closed = self.sections(query);
-        let query = super::query::Query::new(query);
+        let closed = self.sections(text);
+        let pid = query.exact_pid();
+        let empty = query.empty();
         let matches = |r: &Record| {
             self.filter.matches(r)
                 && (!self.pins_only || self.pins.contains(&r.key))
-                && query.matches(r)
+                && (empty || pid.map_or_else(|| query.matches(r), |p| p == r.key.pid))
         };
         let mut total = 0;
         let indices: Vec<_> = if let Some(members) = scope {
@@ -997,7 +1053,7 @@ impl TableState {
         };
         let matched = indices.len();
         if matched == 0 {
-            return Listing::new(records, Vec::new(), 0, total);
+            return Listing::new(records, Vec::new(), Vec::new(), total);
         }
         let row = |i: usize| &records[indices[i]];
         let text_sort = matches!(
@@ -1009,7 +1065,15 @@ impl TableState {
         let keys = text_sort.then(|| {
             indices
                 .iter()
-                .map(|&i| sort_text(&records[i], self.sort, details).map(str::to_lowercase))
+                .map(|&i| {
+                    sort_text(&records[i], self.sort, details).map(|s| {
+                        if s.is_ascii() && !s.bytes().any(|b| b.is_ascii_uppercase()) {
+                            std::borrow::Cow::Borrowed(s)
+                        } else {
+                            std::borrow::Cow::Owned(s.to_lowercase())
+                        }
+                    })
+                })
                 .collect::<Vec<_>>()
         });
         let text_order = |a: usize, b: usize| {
@@ -1025,7 +1089,24 @@ impl TableState {
         };
         // A flat text sort needs no Usage values during sorting. Materialize them once
         // when producing the final rows. Other sorts work against compact matched indices.
-        let individual: Vec<_> = if details && text_sort {
+        let mut numbers = (self.sort.metric()
+            || matches!(self.sort, Field::Threads | Field::Handles))
+        .then(|| {
+            indices
+                .iter()
+                .map(|&i| self.sort.read_number(&records[i]))
+                .collect::<Vec<_>>()
+        });
+        let number_order = |a: usize, b: usize, values: &[Option<f64>]| {
+            optional(
+                values[a],
+                values[b],
+                |x, y| x.total_cmp(&y),
+                self.descending,
+            )
+            .then_with(|| row(a).key.pid.cmp(&row(b).key.pid))
+        };
+        let individual: Vec<_> = if text_sort || numbers.is_some() {
             Vec::new()
         } else {
             indices
@@ -1033,26 +1114,30 @@ impl TableState {
                 .map(|&i| Usage::from_record(&records[i]))
                 .collect()
         };
-        let compare = |&a: &usize, &b: &usize| {
-            text_order(a, b)
+        let raw = |i: usize| {
+            individual
+                .get(i)
+                .cloned()
+                .unwrap_or_else(|| Usage::from_record(row(i)))
+        };
+        let compare = |a: usize, b: usize, nums: Option<&[Option<f64>]>| {
+            nums.map(|n| number_order(a, b, n))
+                .or_else(|| text_order(a, b))
                 .unwrap_or_else(|| self.compare(row(a), row(b), &individual[a], &individual[b]))
         };
         if details {
             let mut order: Vec<_> = (0..matched).collect();
-            order.sort_unstable_by(compare);
+            order.sort_unstable_by(|&a, &b| compare(a, b, numbers.as_deref()));
             let entries = order
                 .into_iter()
                 .map(|i| Entry::Process {
                     index: indices[i],
                     count: 1,
                     child: false,
-                    usage: individual
-                        .get(i)
-                        .cloned()
-                        .unwrap_or_else(|| Usage::from_record(row(i))),
+                    usage: raw(i),
                 })
                 .collect();
-            return Listing::new(records, entries, matched, total);
+            return Listing::new(records, entries, indices, total);
         }
 
         struct Family {
@@ -1072,7 +1157,7 @@ impl TableState {
                     families.push(Family {
                         root,
                         children: Vec::new(),
-                        usage: individual[root].clone(),
+                        usage: raw(root),
                     });
                     n
                 });
@@ -1086,10 +1171,16 @@ impl TableState {
                 .chain(&f.children)
                 .map(|&i| row(i).graphics.as_ref());
             f.usage.graphics = Arc::new(ProcessAccelerators::combined(all));
+            if let Some(n) = &mut numbers {
+                n[f.root] = f.usage.value(self.sort);
+            }
         }
-        let aggregate = |i: usize| slot[i].map_or(&individual[i], |n| &families[n].usage);
+        let aggregate = |i: usize| slot[i].map_or_else(|| &individual[i], |n| &families[n].usage);
         roots.sort_unstable_by(|&a, &b| {
-            text_order(a, b)
+            numbers
+                .as_deref()
+                .map(|n| number_order(a, b, n))
+                .or_else(|| text_order(a, b))
                 .unwrap_or_else(|| self.compare(row(a), row(b), aggregate(a), aggregate(b)))
         });
         let expanded_rows = if self.expanded.is_empty() {
@@ -1122,37 +1213,46 @@ impl TableState {
             for &root in roots.iter().filter(in_group) {
                 let family = slot[root].map(|n| &mut families[n]);
                 let expanded = self.expanded.contains(&row(root).key);
-                let usage = family.as_ref().map_or(&individual[root], |f| &f.usage);
+                let (count, usage) = if let Some(f) = family.as_ref() {
+                    (
+                        f.usage.members,
+                        if expanded {
+                            Usage {
+                                status: f.usage.status,
+                                ..raw(root)
+                            }
+                        } else {
+                            f.usage.clone()
+                        },
+                    )
+                } else {
+                    (1, raw(root))
+                };
                 entries.push(Entry::Process {
                     index: indices[root],
-                    count: usage.members,
+                    count,
                     child: false,
-                    usage: if expanded {
-                        Usage {
-                            status: usage.status,
-                            ..individual[root].clone()
-                        }
-                    } else {
-                        usage.clone()
-                    },
+                    usage,
                 });
                 if expanded && let Some(f) = family {
                     // Expanded rows show each process once with its own usage.
-                    f.children.sort_unstable_by(compare);
+                    f.children
+                        .sort_unstable_by(|&a, &b| compare(a, b, numbers.as_deref()));
                     entries.extend(f.children.iter().map(|&i| Entry::Process {
                         index: indices[i],
                         count: 1,
                         child: true,
-                        usage: individual[i].clone(),
+                        usage: raw(i),
                     }));
                 }
             }
         }
-        let mut listing = Listing::new(records, entries, matched, total);
-        listing.families = families
+        let aggregates = families
             .into_iter()
             .map(|f| (indices[f.root], f.usage))
             .collect();
+        let mut listing = Listing::new(records, entries, indices, total);
+        listing.families = aggregates;
         listing
     }
 }

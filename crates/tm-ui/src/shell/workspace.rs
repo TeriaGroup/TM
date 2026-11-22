@@ -177,19 +177,73 @@ pub fn tsv_row(columns: &[Field], r: &Record, usage: &super::rows::Usage, detail
         .join("\t")
 }
 pub fn tsv(columns: &[Field], listing: &Listing, records: &[Record], details: bool) -> String {
-    let mut rows = vec![
-        columns
-            .iter()
-            .map(|f| f.title())
-            .collect::<Vec<_>>()
-            .join("\t"),
-    ];
+    delimited(columns, listing, records, details, false)
+}
+pub fn delimited(
+    columns: &[Field],
+    listing: &Listing,
+    records: &[Record],
+    details: bool,
+    csv: bool,
+) -> String {
+    let mut out = String::new();
+    if csv {
+        crate::export::csv_line(&mut out, columns.iter().map(|f| f.title()));
+    } else {
+        crate::export::tsv_line(&mut out, columns.iter().map(|f| f.title()));
+    }
     for e in &listing.entries {
         if let Entry::Process { index, usage, .. } = e {
-            rows.push(tsv_row(columns, &records[*index], usage, details));
+            let cells = columns
+                .iter()
+                .map(|&f| cell(f, &records[*index], usage, details));
+            if csv {
+                crate::export::csv_line(&mut out, cells);
+            } else {
+                crate::export::tsv_line(&mut out, cells);
+            }
         }
     }
-    rows.join("\r\n")
+    out.truncate(out.len().saturating_sub(2));
+    out
+}
+pub fn json(columns: &[Field], l: &Listing, rs: &[Record], details: bool) -> String {
+    #[derive(Serialize)]
+    struct Item {
+        pid: u32,
+        created_at: Option<u64>,
+        members: usize,
+        cells: Vec<String>,
+    }
+    #[derive(Serialize)]
+    struct Report {
+        columns: Vec<&'static str>,
+        rows: Vec<Item>,
+    }
+    let rows = l
+        .entries
+        .iter()
+        .filter_map(|e| match e {
+            Entry::Process { index, usage, .. } => {
+                let r = &rs[*index];
+                Some(Item {
+                    pid: r.key.pid,
+                    created_at: r.key.created_at,
+                    members: usage.members,
+                    cells: columns
+                        .iter()
+                        .map(|&f| cell(f, r, usage, details))
+                        .collect(),
+                })
+            }
+            _ => None,
+        })
+        .collect();
+    serde_json::to_string(&Report {
+        columns: columns.iter().map(|f| f.title()).collect(),
+        rows,
+    })
+    .expect("display cells are strings")
 }
 pub fn hide(s: &mut TableState, f: Field) {
     if f != Field::Name {
@@ -200,39 +254,112 @@ pub fn hide(s: &mut TableState, f: Field) {
         }
     }
 }
-pub fn profiles(ui: &mut Ui, s: &mut TableState, details: bool) {
+pub(super) const PROFILES: &[(&str, &[Field], Field)] = {
     use Field::*;
-    for (name, cols, sort) in [
-        (
-            "Стандартный",
-            TableState::new(details).columns,
-            if details { Name } else { Cpu },
-        ),
+    &[
         (
             "Память",
-            vec![Name, Pid, Memory, WorkingSet, Commit, Handles],
+            &[Name, Pid, Memory, WorkingSet, Commit, Handles],
             Memory,
         ),
         (
             "Графика",
-            vec![Name, Gpu, GpuEngine, GpuDedicated, GpuShared, Npu],
+            &[Name, Gpu, GpuEngine, GpuDedicated, GpuShared, Npu],
             Gpu,
         ),
         (
             "Дисковые операции",
-            vec![Name, Pid, DiskRead, DiskWrite, DiskIops, IoRead, IoWrite],
+            &[Name, Pid, DiskRead, DiskWrite, DiskIops, IoRead, IoWrite],
             DiskRead,
         ),
         (
             "Идентификация",
-            vec![Name, Pid, Parent, User, Publisher, Path],
+            &[Name, Pid, Parent, User, Publisher, Path],
             Name,
         ),
-    ] {
+        (
+            "Планировщик ЦП",
+            &[Name, Pid, Cpu, Threads, Priority, CpuTime],
+            Cpu,
+        ),
+        (
+            "Задачи сеанса",
+            &[Name, Session, User, Parent, Pid, Status],
+            Session,
+        ),
+        (
+            "Пропускная способность",
+            &[Name, Network, DiskRead, DiskWrite, IoRead, IoWrite],
+            Network,
+        ),
+        (
+            "Учёт памяти ускорителей",
+            &[Name, GpuTotal, GpuDedicated, GpuShared, Memory, Commit],
+            GpuTotal,
+        ),
+        (
+            "Ускорители вычислений",
+            &[Name, Npu, Gpu, GpuEngine, Cpu, Threads],
+            Npu,
+        ),
+        (
+            "Объекты интерфейса",
+            &[Name, Extra(2), Extra(3), Handles, Threads],
+            Extra(2),
+        ),
+        (
+            "Пул ядра",
+            &[Name, Extra(9), Extra(10), Handles, Commit],
+            Extra(10),
+        ),
+        (
+            "Пики памяти",
+            &[Name, Memory, WorkingSet, Extra(4), Commit, Extra(7)],
+            Extra(7),
+        ),
+        (
+            "Время ядра и пользователя",
+            &[Name, CpuTime, Extra(11), Extra(12), Cpu],
+            CpuTime,
+        ),
+        (
+            "Накопленные операции",
+            &[Name, Extra(13), Extra(14), Extra(15), DiskIops],
+            Extra(13),
+        ),
+        (
+            "Накопленные байты I/O",
+            &[Name, Extra(16), Extra(17), Extra(18), IoRead, IoWrite],
+            Extra(17),
+        ),
+        (
+            "Контекст запуска",
+            &[Name, User, Extra(0), Extra(1), Extra(21), Path],
+            User,
+        ),
+        (
+            "Ошибки страниц",
+            &[Name, Extra(8), WorkingSet, Extra(4), Memory, Commit],
+            Extra(8),
+        ),
+    ]
+};
+pub fn profiles(ui: &mut Ui, s: &mut TableState, details: bool) {
+    let default = (
+        "Стандартный",
+        TableState::standard_columns(details),
+        if details { Field::Name } else { Field::Cpu },
+    );
+    for (name, cols, sort) in std::iter::once(default).chain(
+        PROFILES
+            .iter()
+            .copied()
+            .filter(|(_, cols, _)| details || !cols.iter().any(|x| matches!(x, Field::Extra(_)))),
+    ) {
         if ui.selectable_label(s.columns == cols, name).clicked() {
-            s.columns = cols;
+            s.columns = cols.to_vec();
             s.sort = sort;
-            s.descending = sort.metric();
+            s.descending = sort.metric() || matches!(sort, Field::Extra(2..=20) | Field::CpuTime);
             ui.close();
         }
     }
@@ -255,6 +382,37 @@ pub fn column_actions(
         ui.close();
     }
     if let Some(i) = s.columns.iter().position(|k| *k == f) {
+        if ui
+            .add_enabled(i > 1, egui::Button::new("Сразу после имени"))
+            .clicked()
+        {
+            s.columns.remove(i);
+            s.columns.insert(1, f);
+            ui.close();
+        }
+        if ui
+            .add_enabled(
+                i > 0 && i + 1 < s.columns.len(),
+                egui::Button::new("В конец таблицы"),
+            )
+            .clicked()
+        {
+            s.columns.remove(i);
+            s.columns.push(f);
+            ui.close();
+        }
+        if ui
+            .add_enabled(
+                i > 0 && s.columns.len() > 2,
+                egui::Button::new("Оставить только имя и этот столбец"),
+            )
+            .clicked()
+        {
+            s.columns = vec![Field::Name, f];
+            s.sort = f;
+            s.descending = f.numeric();
+            ui.close();
+        }
         if ui
             .add_enabled(i > 1, egui::Button::new("Сдвинуть влево"))
             .clicked()

@@ -1,5 +1,7 @@
+mod analytics;
 mod header;
 mod icons;
+mod library;
 mod palette;
 mod preferences;
 mod process;
@@ -112,6 +114,7 @@ pub struct Shell {
     prior_work: Option<Page>,
     help_open: bool,
     palette: palette::Commands,
+    library: library::Library,
     pub waiting: bool,
     pub paused: bool,
     pub process_error: Option<String>,
@@ -134,6 +137,7 @@ impl Default for Shell {
             prior_work: None,
             help_open: false,
             palette: Default::default(),
+            library: Default::default(),
             waiting: false,
             paused: false,
             process_error: None,
@@ -239,12 +243,19 @@ impl Shell {
         let mut actions = Vec::new();
         let shortcuts = !self.help_open
             && !self.palette.is_open()
+            && !self.library.open
             && !ctx.memory(|m| m.top_modal_layer().is_some())
             && !Popup::is_any_open(ctx);
         if shortcuts && consume(ctx, Modifiers::CTRL, Key::K) {
             self.palette.open(ctx, records);
         }
-        let shortcuts = shortcuts && !self.palette.is_open();
+        if shortcuts
+            && matches!(self.page, Page::Processes | Page::Details)
+            && consume(ctx, Modifiers::CTRL | Modifiers::SHIFT, Key::F)
+        {
+            self.library.begin(ctx);
+        }
+        let shortcuts = shortcuts && !self.palette.is_open() && !self.library.open;
         if shortcuts {
             if consume(ctx, Modifiers::CTRL, Key::Comma) {
                 self.navigate(Page::Settings);
@@ -318,7 +329,17 @@ impl Shell {
             }
         }
         self.show_header(ctx, &colors, &mut actions, records);
-        let palette_frame = self.palette.is_open();
+        let palette_frame = self.palette.is_open() || self.library.open;
+        if let Some(query) = self.library.show(ctx, &self.query) {
+            self.query = query;
+            let t = if self.page == Page::Details {
+                &mut self.details
+            } else {
+                &mut self.processes
+            };
+            t.only_pins(false);
+            t.set_filter(rows::QuickFilter::All);
+        }
         if palette_frame && let Some(cmd) = self.palette.show(ctx, self.paused) {
             match cmd {
                 palette::Command::Page(p) => self.navigate(p),

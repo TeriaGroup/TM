@@ -13,7 +13,7 @@ tm-core.workspace = true
 tm-fluent = { path = "../tm-fluent" }
 eframe = { version = "0.32.3", default-features = false, features = ["default_fonts", "glow", "accesskit"] }
 egui_extras = { version = "0.32.3", default-features = false }
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 raw-window-handle = "0.6"
 tm-windows.workspace = true

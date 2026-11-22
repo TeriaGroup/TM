@@ -39,6 +39,7 @@ impl Shell {
         records: &[tm_windows::details::Record],
     ) {
         let modal = self.help_open
+            || self.library.open
             || self.palette.is_open()
             || ctx.memory(|m| m.top_modal_layer().is_some())
             || Popup::is_any_open(ctx);
@@ -57,7 +58,7 @@ impl Shell {
             .exact_height(52.0)
             .frame(Frame::new().inner_margin(Margin::symmetric(8, 5)))
             .show(ctx, |ui| {
-                if self.palette.is_open() || self.help_open {
+                if self.palette.is_open() || self.help_open || self.library.open {
                     ui.disable();
                 }
                 ui.visuals_mut().override_text_color = (!colors.contrast).then_some(colors.text());
@@ -169,6 +170,8 @@ impl Shell {
                 ui.label("На границе столбца: ← / → меняют ширину; двойной щелчок подбирает её по содержимому.");
                 ui.separator();
                 ui.strong("Поиск в процессах и подробностях");
+                ui.label("Ctrl+Shift+F — сценарии диагностики, сохранённые запросы и справочник полей.");
+                ui.label("Ctrl+Shift+G — сводка по всем экземплярам в текущей выборке.");
                 ui.label("Слова сочетаются через пробел. Кавычки сохраняют фразу, минус исключает совпадение.");
                 ui.monospace(r#"name:"Steam Client" -name:helper"#);
                 ui.label("pid:, parent: и session: — точное число. name:, path:, user:, publisher: и engine: — часть текста.");
@@ -289,6 +292,14 @@ impl Shell {
                     );
                 }
                 Popup::menu(&filter).show(|ui| {
+                    if ui
+                        .button("Библиотека запросов…")
+                        .on_hover_text("Сценарии, мои запросы и поля (Ctrl+Shift+F)")
+                        .clicked()
+                    {
+                        self.library.begin(ui.ctx());
+                        ui.close();
+                    }
                     ui.strong("Быстрые фильтры");
                     for f in QuickFilter::ALL {
                         if ui.selectable_label(f == state.filter, f.title()).clicked() {

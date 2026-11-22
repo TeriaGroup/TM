@@ -57,6 +57,7 @@ impl Columns {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct ShellPreferences {
+    saved_queries: std::sync::Arc<Vec<super::library::Saved>>,
     #[serde(default)]
     layout_version: u8,
     navigation_open: Option<bool>,
@@ -68,6 +69,7 @@ impl Default for ShellPreferences {
     fn default() -> Self {
         Self {
             layout_version: 2,
+            saved_queries: Default::default(),
             navigation_open: None,
             grouped: false,
             processes: (&TableState::new(false)).into(),
@@ -79,6 +81,7 @@ impl Shell {
     pub fn preferences(&self) -> ShellPreferences {
         ShellPreferences {
             layout_version: 2,
+            saved_queries: self.library.saved.clone(),
             navigation_open: self.navigation_open,
             grouped: self.processes.grouped,
             processes: (&self.processes).into(),
@@ -86,6 +89,7 @@ impl Shell {
         }
     }
     pub fn apply_preferences(&mut self, prefs: &ShellPreferences) {
+        self.library.load(&prefs.saved_queries);
         // Only migrate a complete match for the old generated defaults. A user's
         // explicit sorting, sidebar or column selection survives upgrades.
         let mut old = TableState::new(false);

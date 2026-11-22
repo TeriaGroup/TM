@@ -1,5 +1,6 @@
 use super::*;
 mod branches;
+mod diagnostics;
 mod fluent;
 mod regression;
 mod selection_clip;

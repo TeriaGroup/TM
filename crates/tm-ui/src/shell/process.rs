@@ -371,12 +371,21 @@ pub(super) fn show(
     let mut jump = None;
     let focus = Id::new(("tm-process-rows-focus", details));
     let unobstructed = ui.is_enabled()
+        && !state.analysis.open
         && state.inspector.is_none()
         && !ui.memory(|m| m.has_focus(Id::new("task-manager-search-input")))
         && !Popup::is_any_open(ui.ctx())
         && ui.memory(|m| m.is_above_modal_layer(ui.layer_id()));
     let table_keys = unobstructed && ui.memory(|m| m.focused().is_none_or(|id| id == focus));
     let listing = state.listing(records, snapshot, query, details);
+    if table_keys && consume(ui.ctx(), Modifiers::CTRL | Modifiers::SHIFT, Key::G) {
+        state.analysis.open = true;
+    }
+    let table_keys = table_keys && !state.analysis.open;
+    let unobstructed = unobstructed && !state.analysis.open;
+    if let Some(group) = state.analysis.show(ui.ctx(), &listing, records) {
+        *query = group;
+    }
     let query_changed = state.top_on_query.as_deref() != Some(query.as_str());
     if query_changed {
         state.top_on_query = Some(query.clone());
@@ -556,6 +565,14 @@ pub(super) fn show(
                 ui.add_space(8.0);
                 let more = ui
                     .menu_button(RichText::new("\u{E712}").font(glyph(17.0)), |ui| {
+                        if ui
+                            .button("Сводка выборки…")
+                            .on_hover_text("Группировки и статистика (Ctrl+Shift+G)")
+                            .clicked()
+                        {
+                            state.analysis.open = true;
+                            ui.close();
+                        }
                         ui.menu_button("Выбрать столбцы", |ui| {
                             column_menu(ui, state, details)
                         });
@@ -600,6 +617,26 @@ pub(super) fn show(
                             )));
                             ui.close();
                         }
+                        ui.menu_button("Другие форматы копирования", |ui| {
+                            if menu_item(ui, "CSV для таблицы", listing.matched > 0) {
+                                actions.push(Action::Copy(super::workspace::delimited(
+                                    &state.columns,
+                                    &listing,
+                                    records,
+                                    details,
+                                    true,
+                                )));
+                            }
+                            if menu_item(ui, "JSON с PID и временем запуска", listing.matched > 0)
+                            {
+                                actions.push(Action::Copy(super::workspace::json(
+                                    &state.columns,
+                                    &listing,
+                                    records,
+                                    details,
+                                )));
+                            }
+                        });
                         if !details {
                             ui.checkbox(&mut state.grouped, "Группировать по типу");
                             if menu_item(ui, "Развернуть всё", true) {
@@ -779,10 +816,10 @@ pub(super) fn show(
                 ui.weak("Исходного процесса больше нет в текущем снимке.");
                 return;
             }
-            if let Some(field) = super::query::Query::new(query).invalid_field() {
+            if let Some(field) = state.query_error() {
                 ui.colored_label(
                     ui.visuals().warn_fg_color,
-                    format!("Проверьте числовое значение фильтра «{field}»."),
+                    format!("Проверьте выражение фильтра «{field}»."),
                 );
                 if ui.button("Очистить поиск").clicked() {
                     query.clear();
