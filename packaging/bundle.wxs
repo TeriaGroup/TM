@@ -3,7 +3,8 @@
           UpgradeCode="357866D4-CA13-449A-A652-C80E74AA3603" Compressed="yes">
     <BootstrapperApplication>
       <bal:WixStandardBootstrapperApplication Theme="rtfLicense" LicenseFile="$(Notice)"
-          LocalizationFile="$(SetupStrings)" SuppressOptionsUI="yes"/>
+           ThemeFile="$(SetupTheme)" LocalizationFile="$(SetupStrings)"
+           LaunchTarget="[ProgramFiles64Folder]TM Task Manager\setup\TM.MenuChoice.exe" LaunchArguments="[TMUseStartMenu]"/>
     </BootstrapperApplication>
     <util:RegistrySearch Id="ExistingPawn64" Root="HKLM" Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO"
         Value="DisplayVersion" Variable="Pawn64" Result="value" Bitness="always64"/>
@@ -12,13 +13,32 @@
     <util:RegistrySearch Id="PawnDriver" Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\PawnIO"
         Value="Type" Variable="PawnDriverType" Result="value" Bitness="always64"/>
     <util:FileSearch Id="PawnClient" Path="[ProgramFiles64Folder]PawnIO\PawnIOLib.dll" Variable="PawnClientPresent" Result="exists"/>
+    <Variable Name="TMUseStartMenu" Type="numeric" Value="0"/>
+    <?define TaskmgrKey = "SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\taskmgr.exe" ?>
+    <Variable Name="TMUseSystem" Type="numeric" Value="0"/>
+    <util:RegistrySearch Id="SystemRouteExists" Root="HKLM" Key="$(TaskmgrKey)" Value="Debugger" Variable="TMRouteExists" Result="exists" Bitness="always64"/>
+    <util:RegistrySearch Id="ReadSystemRoute" After="SystemRouteExists" Root="HKLM" Key="$(TaskmgrKey)" Value="Debugger" Variable="TMCurrentRoute" Result="value" Bitness="always64" Condition="TMRouteExists"/>
+    <util:RegistrySearch Id="TaskmgrFilter" After="ReadSystemRoute" Root="HKLM" Key="$(TaskmgrKey)" Value="UseFilter" Variable="TMRouteFiltered" Result="exists" Bitness="always64"/>
+    <SetVariable Id="ExpectedSystemRoute" After="TaskmgrFilter" Variable="TMExpectedRoute" Type="string" Value="&quot;[ProgramFiles64Folder]TM Task Manager\task-manager.exe&quot; --system-task-manager"/>
+    <SetVariable Id="SystemRouteOccupied" After="ExpectedSystemRoute" Variable="TMRouteOccupied" Type="numeric" Value="1"
+                 Condition="TMRouteFiltered OR (TMRouteExists AND NOT (TMCurrentRoute ~= TMExpectedRoute))"/>
+    <SetVariable Id="InitialSystemChoice" After="SystemRouteOccupied" Variable="TMUseSystem" Type="numeric" Value="1"
+                 Condition="TMRouteExists AND TMCurrentRoute ~= TMExpectedRoute AND NOT TMRouteOccupied"/>
+    <util:RegistrySearch Id="OwnedUserMenu" Root="HKCU" Key="Software\DUFA14\TM\StartMenuChoice"
+          Value="Enabled" Variable="TMMenuOwned" Result="exists" Bitness="always64"/>
+    <SetVariable Id="InitialUserMenuChoice" After="OwnedUserMenu" Variable="TMUseStartMenu" Value="1"
+                 Type="numeric" Condition="TMMenuOwned = 1"/>
+    <util:FileSearch Id="FindPrivateMenuEntry" Path="[ProgramMenuFolder]System Tools\Task Manager.lnk"
+                     Variable="TMPrivateMenuEntry" Result="exists"/>
     <Chain>
       <!-- A shared prerequisite: keep a compatible installed version; never remove it on uninstall. -->
       <ExePackage Id="SignedHardwareDriver" SourceFile="$(Driver)" PerMachine="yes" Permanent="yes" Vital="yes"
            InstallArguments="-install -silent" DetectCondition="(Pawn64 AND Pawn64 &gt; v2.2.0) OR (Pawn32 AND Pawn32 &gt; v2.2.0) OR (PawnDriverType = 1 AND PawnClientPresent AND ((Pawn64 AND Pawn64 &gt;= v2.2.0) OR (Pawn32 AND Pawn32 &gt;= v2.2.0)))">
         <ExitCode Value="3010" Behavior="scheduleReboot"/>
       </ExePackage>
-      <MsiPackage Id="TaskManager" SourceFile="$(Msi)" Vital="yes"/>
+      <MsiPackage Id="TaskManager" SourceFile="$(Msi)" Vital="yes">
+        <MsiProperty Name="TM_SYSTEM_CHOICE" Value="[TMUseSystem]"/>
+      </MsiPackage>
     </Chain>
   </Bundle>
 </Wix>

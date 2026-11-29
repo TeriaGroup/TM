@@ -3,13 +3,14 @@ use crate::performance::{Resource, Unit};
 use libloading::os::windows::Library;
 use std::ffi::{c_int, c_void};
 use windows_sys::Win32::System::LibraryLoader::LOAD_LIBRARY_SEARCH_SYSTEM32;
+mod adl_profile;
 mod adlx;
 mod igcl;
 mod intel;
 mod nvapi;
 mod odn;
 type Handle = *mut c_void;
-fn system_library(name: &str) -> Option<Library> {
+pub(in crate::performance) fn system_library(name: &str) -> Option<Library> {
     unsafe { Library::load_with_flags(name, LOAD_LIBRARY_SEARCH_SYSTEM32).ok() }
 }
 fn nvml_library() -> Option<Library> {
@@ -49,12 +50,57 @@ impl Drivers {
         update(&mut self.intel, has(0x8086), intel::Intel::open);
         update(&mut self.igcl, has(0x8086), igcl::Igcl::open);
     }
+    pub(in crate::performance) fn profiles(
+        &self,
+        adapters: &mut [crate::performance::devices::Adapter],
+    ) {
+        // Keep inventory queries out of the sensor sampling loop. Bind to the same physical device.
+        for adapter in adapters {
+            let Some((kmt, vendor)) = adapter.physical() else {
+                continue;
+            };
+            let mut more = Vec::new();
+            let mut raster = Default::default();
+            if let Some(luid) = adapter.luid() {
+                match vendor {
+                    0x10de => {
+                        if let Some(api) = &self.nvapi {
+                            raster = api.profile(luid, &mut more)
+                        }
+                    }
+                    0x8086 => {
+                        if let Some(api) = &self.igcl {
+                            api.profile(luid, &mut more)
+                        }
+                    }
+                    _ => (),
+                }
+            }
+            if vendor == 0x1002
+                && let (Some(api), Some(pci)) = (&self.amd, kmt.address())
+            {
+                api.profile(pci, &mut more);
+            }
+            let extra = match vendor {
+                0x10de => kmt.address().and_then(|pci| self.nv.as_ref()?.profile(pci)),
+                0x1002 => kmt.devnode().and_then(|node| {
+                    self.adlx
+                        .as_ref()?
+                        .profile(&crate::performance::wide_text(&node.id()?))
+                }),
+                _ => None,
+            };
+            more.extend(extra.into_iter().flatten());
+            std::sync::Arc::make_mut(&mut adapter.profile).extend(more);
+            adapter.board_profile(raster);
+        }
+    }
     pub(in crate::performance) fn sample(&mut self, r: &mut Resource) {
         if r.diagnostics.linked_gpu {
             return;
         }
         if r.diagnostics.vendor == Some(0x8086)
-            && let Some(igcl) = &self.igcl
+            && let Some(igcl) = &mut self.igcl
         {
             igcl.sample(r);
         }
@@ -157,6 +203,85 @@ struct Nvml {
     fields: Option<Fields>,
 }
 impl Nvml {
+    fn profile(&self, pci: [u32; 3]) -> Option<Vec<crate::performance::diagnostics::Fact>> {
+        use crate::performance::diagnostics::fact;
+        let h = self.device(pci)?;
+        let mut out = vec![];
+        unsafe {
+            for (key, label, unit) in [
+                (
+                    b"nvmlDeviceGetMemoryBusWidth".as_slice(),
+                    "Ширина шины памяти",
+                    " бит",
+                ),
+                (b"nvmlDeviceGetNumGpuCores".as_slice(), "Ядра GPU", ""),
+            ] {
+                let mut n = 0;
+                if let Ok(f) = self._lib.get::<Unsigned>(key)
+                    && f(h, &mut n) == 0
+                    && n > 0
+                    && n != u32::MAX
+                {
+                    fact(
+                        &mut out,
+                        if unit.is_empty() {
+                            "Адаптер"
+                        } else {
+                            "Память"
+                        },
+                        label,
+                        format!("{n}{unit}"),
+                        "NVIDIA NVML",
+                    );
+                }
+            }
+            type Vbios = unsafe extern "C" fn(Handle, *mut u8, u32) -> c_int;
+            type Capability = unsafe extern "C" fn(Handle, *mut i32, *mut i32) -> c_int;
+            let (mut major, mut minor) = (0, 0);
+            if let Ok(f) = self
+                ._lib
+                .get::<Capability>(b"nvmlDeviceGetCudaComputeCapability")
+                && f(h, &mut major, &mut minor) == 0
+                && major > 0
+                && minor >= 0
+            {
+                fact(
+                    &mut out,
+                    "Технологии",
+                    "CUDA",
+                    format!("Compute Capability {major}.{minor}"),
+                    "NVIDIA NVML",
+                );
+            }
+            type Bar = unsafe extern "C" fn(Handle, *mut [u64; 3]) -> c_int;
+            let mut bar = [0; 3];
+            if let Ok(f) = self._lib.get::<Bar>(b"nvmlDeviceGetBAR1MemoryInfo")
+                && f(h, &mut bar) == 0
+                && !matches!(bar[0], 0 | u64::MAX)
+            {
+                fact(
+                    &mut out,
+                    "Интерфейсы",
+                    "Размер окна BAR1",
+                    Unit::Bytes.format(Some(bar[0] as f64)),
+                    "NVIDIA NVML",
+                );
+            }
+            let mut buf = [0; 96];
+            if let Ok(f) = self._lib.get::<Vbios>(b"nvmlDeviceGetVbiosVersion")
+                && f(h, buf.as_mut_ptr(), buf.len() as u32) == 0
+            {
+                fact(
+                    &mut out,
+                    "Адаптер",
+                    "Версия VBIOS",
+                    super::text(&buf),
+                    "NVIDIA NVML",
+                );
+            }
+        }
+        Some(out)
+    }
     fn open() -> Option<Self> {
         unsafe {
             let lib = nvml_library()?;
@@ -419,11 +544,11 @@ impl Adl {
             })
         }
     }
-    fn sample(&self, r: &mut Resource, p: [u32; 3]) {
+    fn index(&self, p: [u32; 3]) -> Option<c_int> {
         unsafe {
             let mut n = 0;
             if (self.count)(self.h, &mut n) != 0 || !(1..=256).contains(&n) {
-                return;
+                return None;
             }
             let mut blank: Adapter = std::mem::zeroed();
             blank.size = size_of::<Adapter>() as i32;
@@ -434,12 +559,12 @@ impl Adl {
                 (a.len() * size_of::<Adapter>()) as c_int,
             ) != 0
             {
-                return;
+                return None;
             }
             let mut found = a.iter().filter(|a| {
                 a.present != 0 && [a.bus as u32, a.device as u32, a.function as u32] == p
             });
-            let Some(a) = found.next() else { return };
+            let a = found.next()?;
             let physical = |i| {
                 let mut id = 0;
                 ((self.physical)(self.h, i, &mut id) == 0 && id != 0).then_some(id)
@@ -448,13 +573,19 @@ impl Adl {
             if found
                 .any(|b| a.index != b.index && (unique.is_none() || physical(b.index) != unique))
             {
-                return;
+                return None;
             }
+            Some(a.index)
+        }
+    }
+    fn sample(&self, r: &mut Resource, p: [u32; 3]) {
+        let Some(index) = self.index(p) else { return };
+        unsafe {
             let mut log = Log {
                 size: size_of::<Log>() as i32,
                 sensors: [[0; 2]; 256],
             };
-            if self.log.is_some_and(|f| f(self.h, a.index, &mut log) == 0) {
+            if self.log.is_some_and(|f| f(self.h, index, &mut log) == 0) {
                 for (i, k, l, u, factor) in [
                     (8, "gpu-temp", "Температура GPU", Unit::Celsius, 1.),
                     (9, "gpu-vram-temp", "Температура VRAM", Unit::Celsius, 1.),
@@ -551,6 +682,20 @@ impl Adl {
                     (16, "gpu-soc-v", "Напряжение SoC", Unit::Volts, 0.001),
                     (21, "gpu-core-v", "Напряжение ядра", Unit::Volts, 0.001),
                     (14, "gpu-fan", "Вентилятор", Unit::Rpm, 1.),
+                    (
+                        19,
+                        "gpu-activity",
+                        "Загрузка GPU по данным драйвера",
+                        Unit::Percent,
+                        1.,
+                    ),
+                    (
+                        20,
+                        "gpu-memory-activity",
+                        "Активность контроллера видеопамяти",
+                        Unit::Percent,
+                        1.,
+                    ),
                     (1, "gpu-clock", "Частота ядра", Unit::Mhz, 1.),
                     (2, "gpu-mem-clock", "Частота видеопамяти", Unit::Mhz, 1.),
                 ] {
@@ -561,13 +706,13 @@ impl Adl {
                 }
             }
             if let Some(odn) = &self.odn {
-                odn.sample(self.h, a.index, &mut r.diagnostics);
+                odn.sample(self.h, index, &mut r.diagnostics);
             }
             if r.diagnostics.get("gpu-temp").is_none() {
                 let mut t = [size_of::<[c_int; 2]>() as c_int, 0];
                 if self
                     .legacy
-                    .is_some_and(|f| f(self.h, a.index, 0, &mut t) == 0)
+                    .is_some_and(|f| f(self.h, index, 0, &mut t) == 0)
                 {
                     r.diagnostics.sensor(
                         "gpu-temp",
@@ -588,7 +733,7 @@ impl Adl {
                 };
                 if self
                     .activity
-                    .is_some_and(|f| f(self.h, a.index, &mut act) == 0)
+                    .is_some_and(|f| f(self.h, index, &mut act) == 0)
                 {
                     act.publish(r);
                 }

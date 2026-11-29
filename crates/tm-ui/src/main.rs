@@ -12,6 +12,7 @@ mod settings;
 mod shell;
 mod snapshots;
 mod tray;
+mod updates;
 mod worker;
 
 use eframe::egui;
@@ -29,6 +30,7 @@ fn fonts(ctx: &egui::Context) {
 struct Desktop {
     shell: Shell,
     settings: Settings,
+    updates: updates::Updates,
     saved: Settings,
     path: Option<PathBuf>,
     worker: worker::Worker,
@@ -99,6 +101,7 @@ impl Desktop {
             shell,
             saved: settings.clone(),
             settings,
+            updates: Default::default(),
             path,
             management,
             performance,
@@ -228,6 +231,9 @@ impl eframe::App for Desktop {
             );
         }
         self.snapshots.schedule_timeout(ctx);
+        if let Some(message) = self.updates.poll(ctx, &mut self.settings) {
+            self.shell.notice = Some(message);
+        }
         self.dialogs.confirm_efficiency = self.settings.confirm_efficiency;
         self.dialogs.minimize_on_switch = self.settings.minimize_on_switch;
         let mut elevate = false;
@@ -244,14 +250,14 @@ impl eframe::App for Desktop {
             self.totals,
             |page, ui, query| match page {
                 Page::Settings => {
-                    elevate = self.settings.show_filtered(ui, query);
+                    elevate = self.settings.show_filtered(ui, query, &mut self.updates);
                 }
                 Page::Performance => self.performance.show_filtered(ui, query),
                 Page::Snapshots => snapshot_action = self.snapshots.show(ui, query, &self.records),
                 _ => self.management.show(page, ui, query, &self.records),
             },
         );
-        self.performance.poll_hotspot(ctx, &self.worker);
+        self.performance.poll_tools(ctx, &self.worker);
         match snapshot_action {
             Some(snapshots::Intent::Capture) => {
                 self.snapshots.capture(ctx, || self.worker.refresh())
@@ -266,7 +272,10 @@ impl eframe::App for Desktop {
                 tm_windows::details::actions::shell("runas", &path.to_string_lossy(), "")
             });
             match launch {
-                Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                Ok(()) => {
+                    self.updates.skip_exit_update();
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
                 Err(e) if e.raw_os_error() == Some(1223) => {}
                 Err(e) => self.error = Some(e.to_string()),
             }
@@ -321,6 +330,7 @@ impl eframe::App for Desktop {
             self.settings.confirm_efficiency = self.dialogs.confirm_efficiency;
         }
         self.synchronize_settings(ctx);
+        self.updates.on_close(ctx, self.settings.auto_update);
         self.caption.sync(frame, ctx);
         if self.error.is_some() {
             ctx.request_repaint();
@@ -350,19 +360,9 @@ fn main() {
     if let Some(code) = hotspot_cli::run() {
         std::process::exit(code);
     }
-    use tm_windows::installation::{GuiStart, start_gui};
     let admin = instance::elevated();
-    match start_gui(admin) {
-        Ok(GuiStart::Here) => (),
-        Ok(GuiStart::Relaunched) => return,
-        Ok(GuiStart::Cancelled) => {
-            std::process::exit(windows_sys::Win32::Foundation::ERROR_CANCELLED as i32)
-        }
-        Err(e) => {
-            report_failure(&e.to_string());
-            return;
-        }
-    }
+    // Start with the caller's token on every GUI route. Privileged measurements
+    // are published by the installed service; explicit elevation lives in Settings.
     let _instance = match instance::Instance::claim() {
         Ok(Some(instance)) => instance,
         Ok(None) => return,

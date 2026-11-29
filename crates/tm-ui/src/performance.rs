@@ -9,6 +9,7 @@ mod interactions;
 mod lab;
 mod modules;
 mod paging;
+mod profile;
 #[cfg(test)]
 mod regression;
 
@@ -76,6 +77,7 @@ impl Theme {
             Kind::Network => (185, 104, 46),
             Kind::Gpu => (142, 102, 196),
             Kind::Npu => (54, 153, 142),
+            Kind::Battery => (42, 139, 99),
         };
         let hue = Color32::from_rgb(r, g, b);
         let base = if dark {
@@ -167,7 +169,8 @@ impl Default for Performance {
 }
 
 impl Performance {
-    pub fn poll_hotspot(&mut self, ctx: &egui::Context, worker: &crate::worker::Worker) {
+    pub fn poll_tools(&mut self, ctx: &egui::Context, worker: &crate::worker::Worker) {
+        self.bench.poll();
         self.lab.hotspot.poll(ctx, || worker.check_hotspot());
     }
     pub fn preferences(&self) -> GraphPreferences {
@@ -273,12 +276,14 @@ impl Performance {
         };
         match (target, r.kind) {
             (D::Sensors, Kind::Cpu | Kind::Gpu) | (D::Smart, Kind::Disk) => {
-                self.lab.set_tab(r.kind, true)
+                self.lab.set_tab(r.kind, lab::Tab::Sensors)
             }
+            (D::Profile, Kind::Cpu | Kind::Gpu) => self.lab.set_tab(r.kind, lab::Tab::Profile),
+            (D::MemoryTest, Kind::Memory) => self.paging.tab = paging::Tab::Test,
             (D::Modules, Kind::Memory) => self.paging.tab = paging::Tab::Modules,
             (D::Paging, Kind::Memory) => self.paging.tab = paging::Tab::Paging,
             (D::Overview, Kind::Memory) => self.paging.tab = paging::Tab::Overview,
-            (D::Overview, k) => self.lab.set_tab(k, false),
+            (D::Overview, k) => self.lab.set_tab(k, lab::Tab::Overview),
             _ => return false,
         }
         self.summary = false;
@@ -324,6 +329,21 @@ impl Performance {
             ui.label("Windows не вернула устройств для этого снимка.");
             return;
         }
+        if let Some(phase) = self.bench.ongoing()
+            && let Some(memory) = s.resources.iter().find(|r| r.kind == Kind::Memory)
+            && (self.summary || self.selected != memory.key || self.paging.tab != paging::Tab::Test)
+        {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(format!("Тест памяти · {phase}"));
+                if ui.button("Перейти к замеру").clicked() {
+                    self.selected.clone_from(&memory.key);
+                    self.before_filter = None;
+                    query.clear();
+                    self.summary = false;
+                    self.paging.tab = paging::Tab::Test;
+                }
+            });
+        }
         let q = query.trim().to_lowercase();
         if q.is_empty() {
             if let Some(original) = self.before_filter.take() {
@@ -347,6 +367,9 @@ impl Performance {
                     Kind::Gpu => "видеокарта графика gpu",
                     Kind::Network => "сеть адаптер network",
                     Kind::Npu => "нейропроцессор npu",
+                    Kind::Battery => {
+                        "батарея аккумулятор питание заряд напряжение мощность battery"
+                    }
                 };
                 let text = format!("{} {} {kind}", r.title, r.model).to_lowercase();
                 q.split_whitespace().all(|s| text.contains(s))
@@ -453,7 +476,8 @@ impl Performance {
                                         ui.ctx().copy_text(match (r.kind,tab){
                                             (Kind::Memory,paging::Tab::Paging)=>paging::report(s,r),
                                             (Kind::Memory,paging::Tab::Modules)=>self.modules.report(r),
-                                            (Kind::Memory,paging::Tab::Test)=>self.bench.report(),
+                                             (Kind::Memory,paging::Tab::Test)=>self.bench.report(),
+                                             (Kind::Cpu|Kind::Gpu,_) if !self.summary && self.lab.selected(r.kind)==lab::Tab::Profile =>profile::report(r),
                                             _=>copy_resource(r)
                                         });
                                         ui.close();
@@ -529,10 +553,10 @@ impl Performance {
                             ui.colored_label(ui.visuals().error_fg_color, message);
                         }
                         ui.add_space(8.0);
-                         let advanced=if self.summary {false}else if r.kind==Kind::Memory {
+                          let advanced=if self.summary {lab::Tab::Overview}else if r.kind==Kind::Memory {
                             self.paging.tabs(ui,&s.paging);
                             if !self.summary && self.paging.tab==paging::Tab::Overview {ui.label(RichText::new("Задержите указатель на показателе. Щелчок или Enter закрепит пояснение.").small().weak());}
-                            false
+                             lab::Tab::Overview
                          }else{self.lab.tabs(ui,r.kind)};
                          let view_tab=self.paging.tab.visible(self.summary);
                          ui.spacing_mut().scroll=egui::style::ScrollStyle::solid();
@@ -543,10 +567,11 @@ impl Performance {
                                  if r.kind==Kind::Memory {match view_tab{
                                      paging::Tab::Paging=>{self.paging.show(ui,s,r,history,self.seconds,self.grid,self.summary,&mut self.help,&mut self.selected);return;}
                                     paging::Tab::Modules=>{self.modules.show(ui,r);return;}
-                                    paging::Tab::Test=>{self.bench.show(ui);return;}
+                                     paging::Tab::Test=>{self.bench.show(ui,r,frozen);return;}
                                     paging::Tab::Overview=>()
                                 }}
-                                if advanced {
+                                 if advanced==lab::Tab::Profile {profile::show(ui,r);return;}
+                                 if advanced==lab::Tab::Sensors {
                                      if r.kind==Kind::Disk{lab::smart(ui,r,&mut self.help,s);}else{self.lab.sensors(ui,r,history,s.at,self.seconds,self.grid);}
                                     return
                                 }
@@ -626,9 +651,17 @@ impl Performance {
                                         chart(ui, &[&r.series[0]], (height - 55.0).max(108.0));
                                         composition(ui, &r.composition, theme,&mut self.help,s);
                                     }
-                                    Kind::Network => {
-                                        chart(ui, &r.series.iter().collect::<Vec<_>>(), height)
-                                    }
+                                     Kind::Network => {
+                                         chart(ui, &r.series.iter().collect::<Vec<_>>(), height)
+                                     }
+                                     Kind::Battery => {
+                                         // Separate axes: percent, signed watts and volts.
+                                         let plots = battery_plots(r, history, self.summary);
+                                         let per_plot = (budget / plots.len().max(1) as f32 - 21.).max(68.);
+                                         for m in plots {
+                                             chart(ui, &[m], per_plot);
+                                         }
+                                     }
                                     Kind::Disk => {
                                         chart(
                                             ui,
@@ -835,6 +868,24 @@ fn chart_for<'a>(
         theme,
         grid,
     }
+}
+fn battery_plots<'a>(r: &'a Resource, history: &Histories, summary: bool) -> Vec<&'a Series> {
+    r.series
+        .iter()
+        .filter(|metric| {
+            if metric.key == "charge" {
+                return true;
+            }
+            if summary {
+                return false;
+            }
+            metric.value.is_some()
+                || history
+                    .get(&r.key)
+                    .and_then(|h| h.get(&metric.key))
+                    .is_some_and(|points| points.iter().any(|(_, value)| value.is_some()))
+        })
+        .collect()
 }
 fn preferred_engines<'a>(engines: &[&'a Series]) -> Vec<&'a Series> {
     let preferences = ["3d", "copy", "videodecode", "videoencode", "compute"];

@@ -33,6 +33,7 @@ pub struct AtaAttribute {
 }
 #[derive(Clone, Debug, Default)]
 pub struct Diagnostics {
+    pub profile: Arc<Vec<Fact>>,
     pub(super) pci: Option<[u32; 3]>,
     pub(super) pnp: Option<String>,
     pub(super) vendor: Option<u32>,
@@ -40,16 +41,57 @@ pub struct Diagnostics {
     pub(super) integrated_gpu: Option<bool>,
     pub sensors: Vec<Sensor>,
     pub modules: Arc<[Dimm]>,
+    /// Largest individual data/unified cache, not the sum over CCDs or sockets.
+    pub largest_data_cache: Option<usize>,
     pub undescribed_slots: usize,
     pub spd: Arc<[super::memory::spd::Module]>,
     pub collector: &'static str,
     pub gpu_thermal_note: &'static str,
     pub(super) die_probe: Option<super::hotspot::DieSample>,
     pub spd_state: &'static str,
+    pub memory_live_until: Option<Instant>,
     pub firmware_at_ms: Option<u64>,
     pub smart: Option<Arc<Smart>>,
     pub smart_note: Option<&'static str>,
     pub disk_temperatures: DiskTemperatures,
+}
+/// Inventory, not a time series. In particular a bandwidth limit is not a measured rate.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fact {
+    pub group: &'static str,
+    pub label: String,
+    pub value: String,
+    pub source: &'static str,
+}
+pub(super) fn fact(
+    facts: &mut Vec<Fact>,
+    group: &'static str,
+    label: impl Into<String>,
+    value: impl ToString,
+    source: &'static str,
+) {
+    let value = value.to_string();
+    let value = value.trim();
+    if value.is_empty()
+        || [
+            "unknown",
+            "none",
+            "n/a",
+            "not specified",
+            "default string",
+            "to be filled by o.e.m.",
+        ]
+        .iter()
+        .any(|s| value.eq_ignore_ascii_case(s))
+    {
+        return;
+    }
+    facts.push(Fact {
+        group,
+        label: label.into(),
+        value: value.into(),
+        source,
+    });
 }
 impl Diagnostics {
     /// Sources are offered in priority order. Never overwrite a measured zero with a fallback.
@@ -62,6 +104,7 @@ impl Diagnostics {
         source: &'static str,
     ) {
         let valid = match unit {
+            Unit::Percent => (0.0..=100.).contains(&v),
             Unit::Celsius => (-80.0..=200.).contains(&v),
             Unit::Watts => (0.0..=4000.).contains(&v),
             Unit::Volts if key.starts_with("gpu-") => (0.0..=4.).contains(&v),
@@ -69,6 +112,7 @@ impl Diagnostics {
             Unit::Amps => (0.0..=1000.).contains(&v),
             Unit::Mhz => (0.0..=20000.).contains(&v),
             Unit::Rpm => (0.0..=50000.).contains(&v),
+            Unit::Cycles if key.ends_with("-tREFI") => (1.0..=65535.).contains(&v),
             Unit::Cycles => (0.5..=10000.).contains(&v),
             _ => false,
         };

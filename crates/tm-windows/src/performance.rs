@@ -1,5 +1,7 @@
+mod battery;
 pub mod benchmark;
 mod devices;
+pub(crate) use devices::render_adapters;
 pub mod diagnostics;
 mod driver;
 mod extra;
@@ -38,6 +40,7 @@ pub enum Kind {
     Network,
     Gpu,
     Npu,
+    Battery,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,7 +91,7 @@ impl Unit {
             Self::Amps => format!("{v:.2} А").replace('.', ","),
             Self::Mhz => format!("{v:.0} МГц"),
             Self::Rpm => format!("{v:.0} об/мин"),
-            Self::Cycles => format!("{v} такт.").replace('.', ","),
+            Self::Cycles => format!("{} такт.", v.to_string().replace('.', ",")),
             Self::Bytes | Self::BytesPerSecond => {
                 let units = ["Б", "КиБ", "МиБ", "ГиБ", "ТиБ"];
                 let mut n = v;
@@ -206,7 +209,9 @@ pub struct Monitor {
     last_times: Option<(u64, u64)>,
     last_network: HashMap<u64, (Instant, u64, u64)>,
     disks: storage::Inventory,
+    batteries: battery::Inventory,
     adapters: Vec<devices::Adapter>,
+    gpu_apis: devices::capabilities::Inventory,
     disk_roles: extra::DiskRoles,
     paging: paging::Reader,
     last_paging_sample: Option<Instant>,
@@ -237,6 +242,7 @@ impl Monitor {
             ("paging_in", r"\Memory\Pages Input/sec"),
             ("paging_out", r"\Memory\Pages Output/sec"),
             ("freq", r"\Processor Information(*)\Processor Frequency"),
+            ("parked", r"\Processor Information(*)\Parking Status"),
             (
                 "zone_tenths",
                 r"\Thermal Zone Information(*)\High Precision Temperature",
@@ -252,9 +258,12 @@ impl Monitor {
             ("process_local", r"\GPU Process Memory(*)\Dedicated Usage"),
             ("process_shared", r"\GPU Process Memory(*)\Shared Usage"),
         ]);
-        let adapters = devices::adapters();
+        let mut adapters = devices::adapters();
         let mut sensor_drivers = thermal::Drivers::default();
         sensor_drivers.reconcile(&adapters);
+        sensor_drivers.profiles(&mut adapters);
+        let mut gpu_apis = devices::capabilities::Inventory::default();
+        gpu_apis.apply(&mut adapters);
         Self {
             query,
             hwinfo_fallback: false,
@@ -265,7 +274,9 @@ impl Monitor {
             last_times: None,
             last_network: HashMap::new(),
             disks: storage::Inventory::default(),
+            batteries: battery::Inventory::read(),
             adapters,
+            gpu_apis,
             disk_roles: extra::DiskRoles::read(),
             paging: paging::Reader::new(),
             last_paging_sample: None,
@@ -315,6 +326,7 @@ impl Monitor {
             .or(fallback_cpu)
             .map(|v| v.clamp(0.0, 100.0));
         let mut processor = Resource::new("cpu", "ЦП", &self.hw.cpu, Kind::Cpu);
+        processor.diagnostics.profile = self.hw.profile.clone();
         thermal::processor(&mut processor, values("zone_tenths"), values("zone_kelvin"));
         processor.series.push(Series::new(
             "total",
@@ -377,7 +389,14 @@ impl Monitor {
             kernel.get("_Total").copied().map(|p| p.min(100.0)),
             Some(100.0),
         ));
-        let effective_mhz = self.hw.rated_mhz.and_then(|base| {
+        let logical = crate::logical_cpus();
+        hardware::processor_counters(&mut processor, logical, &values("parked"), &freq);
+        // A base frequency from processor 0 does not describe all classes of a hybrid CPU.
+        let common_base = self
+            .hw
+            .rated_mhz
+            .filter(|_| self.hw.core_classes.len() <= 1);
+        let effective_mhz = common_base.and_then(|base| {
             values("clock")
                 .get("_Total")
                 .map(|factor| factor / 100.0 * f64::from(base))
@@ -385,7 +404,7 @@ impl Monitor {
         if let Some(v) = effective_mhz.or_else(|| freq.get("_Total").copied()) {
             processor.add("Частота", format!("{:.2} ГГц", v / 1000.0));
         }
-        if let Some(v) = self.hw.rated_mhz {
+        if let Some(v) = common_base {
             processor.add(
                 "Базовая частота",
                 format!("{:.2} ГГц", f64::from(v) / 1000.0),
@@ -397,7 +416,7 @@ impl Monitor {
         if self.hw.cores > 0 {
             processor.add("Ядер", self.hw.cores);
         }
-        processor.add("Логических процессоров", crate::logical_cpus());
+        processor.add("Логических процессоров", logical);
         for (i, bytes) in self.hw.caches.iter().enumerate() {
             if *bytes > 0 {
                 processor.add(
@@ -429,6 +448,7 @@ impl Monitor {
             Kind::Memory,
         );
         memory.diagnostics.modules = self.hw.modules.clone();
+        memory.diagnostics.largest_data_cache = self.hw.largest_data_cache;
         memory.diagnostics.undescribed_slots = self.hw.undescribed_slots;
         let mut memory_percent = None;
         let used =
@@ -513,9 +533,12 @@ impl Monitor {
         if rebuild {
             self.adapters = devices::adapters();
             self.sensor_drivers.reconcile(&self.adapters);
+            self.sensor_drivers.profiles(&mut self.adapters);
+            self.gpu_apis.apply(&mut self.adapters);
             self.disk_roles = extra::DiskRoles::read();
             self.paging = paging::Reader::new();
             self.wifi = extra::Wifi::read();
+            self.batteries = battery::Inventory::read();
             self.inventory_at = at;
         }
         let mut paging = self.paging.sample(info);
@@ -535,6 +558,7 @@ impl Monitor {
             paging_rate("paging_out"),
         );
         let mut resources = vec![processor, memory];
+        self.batteries.sample(&mut resources);
         self.disks.update();
         devices::disks(
             &mut resources,

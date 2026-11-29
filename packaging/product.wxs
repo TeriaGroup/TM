@@ -1,12 +1,23 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package Name="TM Task Manager" Manufacturer="DUFA14" Version="$(Version)"
            UpgradeCode="CF0C9A4E-C25C-4914-AA6B-F0C467289FFE" Scope="perMachine" InstallerVersion="500" Codepage="1251">
-    <MajorUpgrade DowngradeErrorMessage="A newer version of TM is already installed."/>
+    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer version of TM is already installed."/>
+    <Property Id="TM_SYSTEM_CHOICE" Secure="yes"/>
+    <EnsureTable Id="RemoveRegistry"/>
+    <Binary Id="SystemRoutePlanner" SourceFile="$(MenuGuard)"/>
+    <CustomAction Id="PlanSystemTaskManager" BinaryRef="SystemRoutePlanner" DllEntry="PlanSystemTaskManager" Execute="immediate" Return="check"/>
+    <CustomAction Id="RejectOccupiedRoute" Error="Для диспетчера задач задана другая программа или фильтр запуска. Отключите системную замену TM в установщике или сначала отмените прежнюю замену."/>
+    <InstallExecuteSequence>
+      <!-- Capture the original choice before the previous MSI is removed on major upgrade. -->
+      <Custom Action="PlanSystemTaskManager" After="InstallValidate"/>
+      <Custom Action="RejectOccupiedRoute" After="PlanSystemTaskManager" Condition="TmRouteConflict"/>
+    </InstallExecuteSequence>
     <MediaTemplate EmbedCab="yes" CompressionLevel="high"/>
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="AppDir" Name="TM Task Manager">
         <Directory Id="SensorsDir" Name="sensors"/>
-        <Directory Id="NoticesDir" Name="licenses"/>
+         <Directory Id="NoticesDir" Name="licenses"/>
+        <Directory Id="SetupDir" Name="setup"/>
       </Directory>
     </StandardDirectory>
     <StandardDirectory Id="ProgramMenuFolder"><Directory Id="LinksDir" Name="TM Task Manager"/></StandardDirectory>
@@ -16,7 +27,7 @@
     <Component Id="HardwareService" Directory="SensorsDir" Guid="0CB5AA9A-CC3E-4AA9-B902-50811EC254AD">
       <File Id="SensorHost" Source="$(Stage)\sensors\TM.Hardware.exe" KeyPath="yes"/>
       <ServiceInstall Id="InstallSensorService" Name="TMHardwareSensors" DisplayName="TM Hardware Sensors"
-          Description="Publishes read-only hardware measurements for TM Task Manager." Type="ownProcess"
+          Description="По запросу TM собирает показания датчиков и загрузку логических процессоров." Type="ownProcess"
           Account="LocalSystem" Start="auto" ErrorControl="normal" Vital="yes"/>
       <ServiceControl Id="RunSensorService" Name="TMHardwareSensors" Start="install" Stop="both" Remove="uninstall" Wait="yes"/>
     </Component>
@@ -24,7 +35,7 @@
       <!-- Windows Installer encodes Ctrl+Alt+T as (HOTKEYF_CONTROL | HOTKEYF_ALT) << 8 | VK_T. -->
       <Shortcut Id="StartTM" Name="TM Task Manager" Target="[#TaskManager]" WorkingDirectory="AppDir"
                 DisplayResourceDll="[#TaskManager]" DisplayResourceId="201" Hotkey="1620"
-                Description="Открыть диспетчер задач TM с правами администратора"/>
+                Description="Открыть диспетчер задач TM"/>
       <RemoveFolder Id="RemoveMenu" On="uninstall"/>
       <RegistryValue Root="HKLM" Key="Software\DUFA14\TM" Name="Installed" Type="integer" Value="1" KeyPath="yes"/>
     </Component>

@@ -1,4 +1,5 @@
 mod board;
+mod controller;
 mod inventory;
 #[cfg(test)]
 mod tests;
@@ -150,6 +151,7 @@ impl Modules {
                 return out.join("\r\n");
             }
         }
+        controller::report(r, &mut out);
         let matched = selected.and_then(|d| {
             r.diagnostics
                 .spd
@@ -170,27 +172,6 @@ impl Modules {
                     .map(|(k, v)| format!("SPD · {}\t{k}\t{v}", m.slot)),
             );
         }
-        out.extend(
-            r.diagnostics
-                .sensors
-                .iter()
-                .filter(|s| {
-                    s.series.key.starts_with("timing-") || s.series.key.starts_with("bios-")
-                })
-                .map(|s| {
-                    format!(
-                        "{} · {}\t{}\t{}",
-                        if s.series.key.starts_with("bios-") {
-                            "Настройка UEFI"
-                        } else {
-                            "Режим контроллера"
-                        },
-                        s.series.label,
-                        s.series.unit.format(s.series.value),
-                        s.source
-                    )
-                }),
-        );
         if let Some((filename, report)) = &self.imported {
             out.push(format!("CPU-Z · снимок: {filename}"));
             out.extend(
@@ -224,62 +205,7 @@ impl Modules {
             return;
         }
         ui.separator();
-        ui.label(tm_fluent::section(ui, "Режим контроллера", 18.));
-        let live: Vec<_> = r
-            .diagnostics
-            .sensors
-            .iter()
-            .filter(|s| s.series.key.starts_with("timing-"))
-            .collect();
-        if live.is_empty() {
-            ui.label("Контроллер не сообщил действующие тайминги.");
-        } else {
-            ui.strong("Текущие тайминги · данные контроллера");
-            grid(
-                ui,
-                "live-timings",
-                live.iter().map(|s| {
-                    (
-                        s.series.label.as_str(),
-                        s.series.unit.format(s.series.value),
-                    )
-                }),
-            );
-        }
-        let bios: Vec<_> = r
-            .diagnostics
-            .sensors
-            .iter()
-            .filter(|s| s.series.key.starts_with("bios-"))
-            .collect();
-        if !bios.is_empty() {
-            ui.strong("Настройки UEFI");
-            ui.weak(
-                "Значения, запрошенные прошивкой. Они могут отличаться от действующих таймингов.",
-            );
-            grid(
-                ui,
-                "bios-timings",
-                bios.iter().map(|s| {
-                    (
-                        s.series.label.as_str(),
-                        s.series.unit.format(s.series.value),
-                    )
-                }),
-            );
-        }
-        if let Some(stamp) = r.diagnostics.firmware_at_ms
-            && (!bios.is_empty() || !live.is_empty())
-        {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs();
-            ui.weak(format!(
-                "Прошивка опрошена {} с назад",
-                now.saturating_sub(stamp / 1000)
-            ));
-        }
+        controller::show(ui, r);
         ui.separator();
         ui.label(tm_fluent::section(ui, "Профили SPD", 18.));
         let spd = &r.diagnostics.spd;

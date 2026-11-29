@@ -22,6 +22,9 @@ namespace TM.Hardware {
             return null; // Readers also poll the committed sequence.
         }
         internal static void Run(string name,bool service,WaitHandle stop,Func<bool> alive,Func<Frame> read) {
+            RunBytes(name,service,stop,alive,SensorWire.Capacity,()=>new ArraySegment<byte>(SensorWire.Encode(read())));
+        }
+        internal static void RunBytes(string name,bool service,WaitHandle stop,Func<bool> alive,int capacity,Func<ArraySegment<byte>> read) {
             var owner=service ? new SecurityIdentifier(WellKnownSidType.LocalSystemSid,null) : WindowsIdentity.GetCurrent().User;
             var readers=service ? new SecurityIdentifier(WellKnownSidType.InteractiveSid,null) : owner;
             var ms=new MemoryMappedFileSecurity();
@@ -33,7 +36,7 @@ namespace TM.Hardware {
             es.AddAccessRule(new EventWaitHandleAccessRule(owner,EventWaitHandleRights.FullControl,AccessControlType.Allow));
             es.AddAccessRule(new EventWaitHandleAccessRule(readers,EventWaitHandleRights.Modify,AccessControlType.Allow));
             bool created;
-            using(var map=MemoryMappedFile.CreateNew(name,SensorWire.Capacity,MemoryMappedFileAccess.ReadWrite,MemoryMappedFileOptions.None,ms,HandleInheritability.None))
+            using(var map=MemoryMappedFile.CreateNew(name,capacity,MemoryMappedFileAccess.ReadWrite,MemoryMappedFileOptions.None,ms,HandleInheritability.None))
             using(var view=map.CreateViewAccessor())
             using(var ping=new EventWaitHandle(false,EventResetMode.AutoReset,name+".Refresh",out created,es))
             using(var notice=Notification(name,owner,readers)) {
@@ -44,7 +47,8 @@ namespace TM.Hardware {
                     int hit=WaitHandle.WaitAny(handles,1500);
                     if(hit==0)break;
                     if(hit!=1)continue;
-                    SensorWire.Publish(view,notice,ref seq,read());
+                    var bytes=read();
+                    if(bytes.Count>=2 && bytes.Count<=capacity-8) SensorWire.Publish(view,notice,ref seq,bytes);
                     if(stop.WaitOne(450))break;
                 }
             }

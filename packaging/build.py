@@ -1,6 +1,9 @@
 """Build target/release/TM-Setup.exe for Windows x64. Requires Rust/MSVC, Python 3.11+,
 .NET SDK (build only) and Windows .NET Framework. End users need only the offline EXE.
 Run: python packaging/build.py   |   --offline reuses a verified build cache.
+Private releases: set TM_RELEASES_READ_TOKEN for the build or provision the per-user
+DPAPI file %LOCALAPPDATA%\\TeriaGroup\\TM\\Build\\releases-read.dpapi. The token is
+distributed in task-manager.exe; only use the intended read-only repository credential.
 """
 import argparse
 import hashlib
@@ -36,8 +39,34 @@ ASSETS = {
 }
 LIBS = ["LibreHardwareMonitorLib","RAMSPDToolkit-NDD","HidSharp","DiskInfoToolkit","BlackSharp.Core",
         "System.Memory","System.Runtime.CompilerServices.Unsafe","System.Numerics.Vectors","System.Buffers"]
-def run(*args, cwd=ROOT):
-    subprocess.run([str(s) for s in args], check=True, cwd=cwd)
+def run(*args, cwd=ROOT, env=None):
+    subprocess.run([str(s) for s in args], check=True, cwd=cwd, env=env)
+
+def cargo_environment():
+    env = os.environ.copy()
+    name = "TM_RELEASES_READ_TOKEN"
+    path = Path(env["LOCALAPPDATA"]) / "TeriaGroup/TM/Build/releases-read.dpapi"
+    token = env.get(name)
+    if token is None and path.is_file():
+        powershell = Path(env["SYSTEMROOT"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        script = (
+            "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Security; "
+            "$bytes=[IO.File]::ReadAllBytes($env:TM_BUILD_DPAPI_PATH); "
+            "$plain=[Security.Cryptography.ProtectedData]::Unprotect($bytes,$null,'CurrentUser'); "
+            "[Console]::OpenStandardOutput().Write($plain,0,$plain.Length)"
+        )
+        result = subprocess.run(
+            [powershell, "-NoProfile", "-NonInteractive", "-Command", script],
+            env={**env, "TM_BUILD_DPAPI_PATH": str(path)}, capture_output=True,
+        )
+        if result.returncode:
+            raise SystemExit("Cannot decrypt the TM releases credential for this Windows user.")
+        token = result.stdout.decode("ascii", errors="replace")
+    if token is not None:
+        if not token or not all(33 <= ord(c) <= 126 for c in token):
+            raise SystemExit("The TM releases credential must be a non-empty ASCII token without whitespace.")
+        env[name] = token
+    return env
 def assets(offline):
     CACHE.mkdir(parents=True, exist_ok=True)
     for name,(url,digest) in ASSETS.items():
@@ -66,6 +95,7 @@ def wix(offline):
     return path,extensions
 def stage_sensor(d):
     d.mkdir(parents=True,exist_ok=True)
+    shutil.copy2(TARGET/"release/tm_windows.dll",d/"TM.CpuMonitor.dll")
     with zipfile.ZipFile(CACHE/"LibreHardwareMonitor-v0.9.6.zip") as z:
         for n in LIBS: (d/(n+".dll")).write_bytes(z.read(n+".dll"))
         (d/"TM.Hardware.exe.config").write_bytes(z.read("LibreHardwareMonitor.exe.config"))
@@ -78,6 +108,23 @@ def stage_sensor(d):
     contract=d/"Contract.exe"
     run(csc,"/out:"+str(contract),"/main:TM.Hardware.Contract",*args,ROOT/"hardware/tests/Contract.cs")
     run(contract);contract.unlink()
+def personal_menu(stage,wx):
+    src=ROOT/"packaging"/"start-menu"
+    launcher=stage/"TM.StartMenu.exe"; contract=stage/"MenuContract.exe"
+    csc=Path(os.environ["WINDIR"])/"Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+    args=["/nologo","/codepage:65001","/platform:x64","/optimize+","/r:System.Windows.Forms.dll",src/"Launcher.cs"]
+    run(csc,"/target:winexe","/win32icon:"+str(ROOT/"crates/tm-ui/app.ico"),"/out:"+str(launcher),*args)
+    setup=stage/"setup";setup.mkdir()
+    config=src/"Configure.cs"
+    run(csc,"/nologo","/codepage:65001","/target:winexe","/platform:x64","/optimize+","/r:System.Windows.Forms.dll",
+        "/win32icon:"+str(ROOT/"crates/tm-ui/app.ico"),"/out:"+str(setup/"TM.MenuChoice.exe"),config)
+    run(csc,"/target:exe","/define:CONTRACT","/main:TM.Setup.Contract","/out:"+str(contract),*args,config,src/"Contract.cs");run(contract)
+    msi=setup/"TM-StartMenu.msi"
+    code=uuid.uuid5(uuid.UUID("aa49ce1f-2568-4b7f-8316-f4f48ed37644"),VERSION)
+    run(wx,"build",src/"product.wxs","-arch","x64","-d","Version="+VERSION,"-d","MenuLauncher="+str(launcher),
+        "-d","MenuProductCode="+str(code),"-d","MenuGuard="+str(TARGET/"release/tm_menu_guard.dll"),
+        "-o",msi,"-intermediateFolder",stage/"menu-obj",cwd=stage)
+    (setup/"TM-StartMenu.wixpdb").unlink(missing_ok=True)
 def notices(d,offline):
     d.mkdir();shutil.copy(ROOT/"packaging/THIRD-PARTY.txt",d)
     with zipfile.ZipFile(CACHE/"hid.nupkg") as z:(d/"HIDSharp-LICENSE.txt").write_bytes(z.read("LICENSE.txt"))
@@ -102,7 +149,7 @@ def notices(d,offline):
 def payload(stage,path):
     ns="http://wixtoolset.org/schemas/v4/wxs"
     root=ET.Element("Wix",xmlns=ns);group=ET.SubElement(ET.SubElement(root,"Fragment"),"ComponentGroup",Id="Payload")
-    for sub,directory in [("sensors","SensorsDir"),("licenses","NoticesDir")]:
+    for sub,directory in [("sensors","SensorsDir"),("licenses","NoticesDir"),("setup","SetupDir")]:
         for f in sorted((stage/sub).iterdir()):
             if f.name=="TM.Hardware.exe":continue
             ident="F"+hashlib.sha256((sub+"/"+f.name).encode()).hexdigest()[:20]
@@ -113,20 +160,23 @@ def main():
     ap=argparse.ArgumentParser(description=__doc__);ap.add_argument("--offline",action="store_true");args=ap.parse_args()
     if os.name!="nt" or platform.machine().lower() not in {"amd64","x86_64"}:raise SystemExit("Build on Windows x64.")
     assets(args.offline);wx,ext=wix(args.offline)
-    run("cargo","build","--release","--locked","-p","tm-ui","--target-dir",TARGET,*(["--offline"] if args.offline else []))
+    run("cargo","build","--release","--locked","-p","tm-ui","-p","tm-windows","-p","tm-menu-guard","--target-dir",TARGET,*(["--offline"] if args.offline else []),env=cargo_environment())
     release=TARGET/"release"; out=release/"TM-Setup.exe"
     with tempfile.TemporaryDirectory(dir=TARGET,prefix="package-") as temp:
         stage=Path(temp); d=stage/"sensors"; stage_sensor(d);notices(stage/"licenses",args.offline)
+        personal_menu(stage,wx)
         shutil.copy2(release/"task-manager.exe",stage/"task-manager.exe"); payload(stage,stage/"payload.wxs")
         msi=stage/"TM-x64.msi"; setup=stage/"TM-Setup.exe"; manifest=ROOT/"packaging"
         # Keep the notice editable as UTF-8; Windows RichEdit reads the RTF's declared code page.
         notice=stage/"notice.rtf"
         notice.write_bytes((manifest/"notice.ru.rtf.in").read_text(encoding="utf-8").encode("cp1251"))
-        run(wx,"build",manifest/"product.wxs",stage/"payload.wxs","-arch","x64","-d","Version="+VERSION,"-d","Stage="+str(stage),"-o",msi,"-intermediateFolder",stage/"msi-obj",cwd=stage)
+        run(wx,"build",manifest/"product.wxs",stage/"payload.wxs","-arch","x64","-d","Version="+VERSION,"-d","Stage="+str(stage),
+            "-d","MenuGuard="+str(release/"tm_menu_guard.dll"),"-o",msi,"-intermediateFolder",stage/"msi-obj",cwd=stage)
         run(wx,"build",manifest/"bundle.wxs",*ext,"-arch","x64","-d","Version="+VERSION,"-d","Msi="+str(msi),"-d","Driver="+str(CACHE/"PawnIO_setup.exe"),
+            "-d","SetupTheme="+str(manifest/"setup-theme.xml"),
             "-d","Notice="+str(notice),"-d","SetupStrings="+str(manifest/"setup.ru.wxl"),"-o",setup,"-intermediateFolder",stage/"bundle-obj",cwd=stage)
         # The release directory doubles as the unpacked user-mode build on the developer machine.
-        for sub in ["sensors","licenses"]:shutil.copytree(stage/sub,release/sub,dirs_exist_ok=True)
+        for sub in ["sensors","licenses","setup"]:shutil.copytree(stage/sub,release/sub,dirs_exist_ok=True)
         shutil.copy2(setup,out)
     print(str(out),out.stat().st_size,hashlib.sha256(out.read_bytes()).hexdigest())
 if __name__=="__main__":main()

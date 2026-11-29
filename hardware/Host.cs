@@ -13,14 +13,25 @@ namespace TM.Hardware {
         internal const string GlobalName = @"Global\Dufa.TM.Sensors.v1";
         [DllImport("kernel32.dll",SetLastError=true)] static extern bool SetDefaultDllDirectories(uint flags);
         readonly ManualResetEvent stop = new ManualResetEvent(false);
-        Thread worker;
+        readonly ManualResetEvent cpuStop = new ManualResetEvent(false);
+        Thread worker, cpu;
         Host() { ServiceName = ServiceId; CanStop = true; AutoLog = false; }
         protected override void OnStart(string[] args) {
-            worker = new Thread(delegate() { Publish(GlobalName, true, null); });
+            cpu = new Thread(delegate() { CpuEndpoint.Run(cpuStop); });
+            cpu.IsBackground = true;
+            cpu.Start();
+            worker = new Thread(delegate() {
+                try { Publish(GlobalName, true, null); }
+                catch(IOException) {} catch(UnauthorizedAccessException) {} catch(WaitHandleCannotBeOpenedException) {}
+            });
             worker.IsBackground = true;
             worker.Start();
         }
-        protected override void OnStop() { stop.Set(); if (worker != null) worker.Join(3500); }
+        protected override void OnStop() {
+            stop.Set(); cpuStop.Set();
+            if (cpu != null && !cpu.Join(3000)) { RequestAdditionalTime(10000); cpu.Join(10000); }
+            if (worker != null) worker.Join(3500);
+        }
         static bool Admin { get { return new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator); } }
         void Publish(string name, bool service, Process parent) {
             using(var collector=new Collector(service,!service)) {

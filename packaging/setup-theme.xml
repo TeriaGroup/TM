@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Theme xmlns="http://wixtoolset.org/schemas/v4/thmutil">
+  <Font Id="0" Height="-13" Weight="400" Foreground="windowtext" Background="window">Segoe UI</Font>
+  <Font Id="1" Height="-22" Weight="600" Foreground="windowtext">Segoe UI</Font>
+  <Font Id="2" Height="-13" Weight="600" Underline="yes" Foreground="hotlight">Segoe UI</Font>
+  <Window Width="550" Height="375" HexStyle="100a0000" FontId="0" Caption="#(loc.Caption)">
+    <Label X="16" Y="12" Width="-16" Height="34" FontId="1" Visible="yes" DisablePrefix="yes">#(loc.Title)</Label>
+    <Page Name="Help">
+      <Label X="16" Y="53" Width="-16" Height="28" FontId="1">#(loc.HelpHeader)</Label>
+      <Label X="16" Y="88" Width="-16" Height="-53" FontId="0" DisablePrefix="yes">#(loc.HelpText)</Label>
+      <Button Name="HelpCloseButton" X="-16" Y="-12" Width="106" Height="26" TabStop="yes"><Text>#(loc.HelpCloseButton)</Text><CloseWindowAction/></Button>
+    </Page>
+    <Page Name="Loading">
+      <Label Name="CheckingForUpdatesLabel" X="16" Y="60" Width="-16" Height="28" Visible="no">#(loc.CheckingForUpdatesLabel)</Label>
+    </Page>
+    <Page Name="Install">
+      <Richedit Name="EulaRichedit" X="16" Y="54" Width="-16" Height="-144" TabStop="yes" FontId="0" HexStyle="800000"/>
+      <Checkbox Name="TMUseSystem" X="16" Y="-117" Width="-16" Height="32" TabStop="yes" EnableCondition="NOT TMRouteOccupied">#(loc.SystemChoice)</Checkbox>
+      <Label X="16" Y="-80" Width="-16" Height="21" VisibleCondition="NOT TMRouteOccupied AND TMUseStartMenu = 0">#(loc.StartMenuNative)</Label>
+      <Label X="16" Y="-80" Width="-16" Height="21" VisibleCondition="NOT TMRouteOccupied AND TMUseStartMenu = 1">#(loc.StartMenuTM)</Label>
+      <Label X="16" Y="-80" Width="-16" Height="21" VisibleCondition="TMRouteOccupied">#(loc.SystemOccupied)</Label>
+      <Checkbox Name="EulaAcceptCheckbox" X="16" Y="-52" Width="-16" Height="22" TabStop="yes">#(loc.InstallAcceptCheckbox)</Checkbox>
+      <Button Name="OptionsButton" X="16" Y="-12" Width="145" Height="28" TabStop="yes"><Text>#(loc.InstallOptionsButton)</Text><ChangePageAction Page="Options"/></Button>
+      <Button Name="InstallButton" X="-128" Y="-12" Width="115" Height="28" TabStop="yes">#(loc.InstallInstallButton)</Button>
+      <Button Name="InstallCancelButton" X="-16" Y="-12" Width="102" Height="28" TabStop="yes"><Text>#(loc.InstallCancelButton)</Text><CloseWindowAction/></Button>
+    </Page>
+    <Page Name="Options">
+      <Label X="16" Y="54" Width="-16" Height="32" FontId="1">#(loc.OptionsHeader)</Label>
+      <Label X="16" Y="90" Width="-16" Height="65">#(loc.SystemExplanation)</Label>
+      <Checkbox Name="TMUseStartMenu" X="16" Y="164" Width="-16" Height="32" TabStop="yes"
+                EnableCondition="NOT TMPrivateMenuEntry OR TMMenuOwned">#(loc.StartMenuChoice)</Checkbox>
+      <Label X="16" Y="201" Width="-16" Height="40">#(loc.StartMenuExplanation)</Label>
+      <Label X="16" Y="245" Width="-16" Height="42">#(loc.StartMenuRecovery)</Label>
+      <Label X="16" Y="289" Width="-16" Height="36" VisibleCondition="TMPrivateMenuEntry AND NOT TMMenuOwned">#(loc.StartMenuOccupied)</Label>
+      <Button X="-128" Y="-12" Width="147" Height="28" TabStop="yes" VisibleCondition="NOT WixBundleInstalled"><Text>#(loc.OptionsOkButton)</Text><ChangePageAction Page="Install"/></Button>
+      <Button X="-128" Y="-12" Width="147" Height="28" TabStop="yes" VisibleCondition="WixBundleInstalled"><Text>#(loc.OptionsOkButton)</Text><ChangePageAction Page="Modify"/></Button>
+      <Button X="-16" Y="-12" Width="102" Height="28" TabStop="yes" VisibleCondition="NOT WixBundleInstalled"><Text>#(loc.OptionsCancelButton)</Text><ChangePageAction Page="Install" Cancel="yes"/></Button>
+      <Button X="-16" Y="-12" Width="102" Height="28" TabStop="yes" VisibleCondition="WixBundleInstalled"><Text>#(loc.OptionsCancelButton)</Text><ChangePageAction Page="Modify" Cancel="yes"/></Button>
+    </Page>
+    <Page Name="Modify">
+      <Label X="16" Y="54" Width="-16" Height="32" FontId="1">#(loc.ModifyHeader)</Label>
+      <Checkbox Name="TMUseSystem" X="16" Y="91" Width="-16" Height="32" TabStop="yes" EnableCondition="NOT TMRouteOccupied">#(loc.SystemChoice)</Checkbox>
+      <Label X="16" Y="130" Width="-16" Height="62">#(loc.SystemExplanation)</Label>
+      <Label X="16" Y="203" Width="-16" Height="30" VisibleCondition="TMUseStartMenu = 0">#(loc.StartMenuNative)</Label>
+      <Label X="16" Y="203" Width="-16" Height="30" VisibleCondition="TMUseStartMenu = 1">#(loc.StartMenuTM)</Label>
+      <Button X="16" Y="244" Width="145" Height="28" TabStop="yes"><Text>#(loc.InstallOptionsButton)</Text><ChangePageAction Page="Options"/></Button>
+      <Button Name="RepairButton" X="16" Y="-12" Width="195" Height="28" TabStop="yes" HideWhenDisabled="yes">#(loc.ModifyRepairButton)</Button>
+      <Button Name="UninstallButton" X="-128" Y="-12" Width="115" Height="28" TabStop="yes">#(loc.ModifyUninstallButton)</Button>
+      <Button Name="ModifyCancelButton" X="-16" Y="-12" Width="102" Height="28" TabStop="yes"><Text>#(loc.ModifyCancelButton)</Text><CloseWindowAction/></Button>
+    </Page>
+    <Page Name="Progress">
+      <Label X="16" Y="54" Width="-16" Height="32" FontId="1">#(loc.ProgressHeader)</Label>
+      <Label Name="OverallProgressPackageText" X="16" Y="111" Width="-16" Height="40" DisablePrefix="yes">#(loc.OverallProgressPackageText)</Label>
+      <Progressbar Name="OverallCalculatedProgressbar" X="16" Y="161" Width="-16" Height="16"/>
+      <Button Name="ProgressCancelButton" X="-16" Y="-12" Width="102" Height="28" TabStop="yes">#(loc.ProgressCancelButton)</Button>
+    </Page>
+    <Page Name="Success">
+      <Label X="16" Y="54" Width="-16" Height="38" FontId="1">
+        <Text>#(loc.SuccessHeader)</Text><Text Condition="WixBundleAction = 5">#(loc.SuccessCacheHeader)</Text>
+        <Text Condition="WixBundleAction = 2">#(loc.SuccessLayoutHeader)</Text><Text Condition="WixBundleAction = 6">#(loc.SuccessInstallHeader)</Text>
+        <Text Condition="WixBundleAction = 7">#(loc.SuccessModifyHeader)</Text><Text Condition="WixBundleAction = 8">#(loc.SuccessRepairHeader)</Text>
+        <Text Condition="WixBundleAction = 3 OR WixBundleAction = 4">#(loc.SuccessUninstallHeader)</Text>
+      </Label>
+      <Label X="16" Y="94" Width="-16" Height="21"
+             VisibleCondition="TMUseSystem = 1 AND (WixBundleAction = 6 OR WixBundleAction = 7 OR WixBundleAction = 8)">#(loc.SystemApplied)</Label>
+      <Label X="16" Y="178" Width="-16" Height="77"
+             VisibleCondition="NOT WixStdBARestartRequired AND (WixBundleAction = 6 OR WixBundleAction = 7 OR WixBundleAction = 8) AND (TMUseStartMenu = 1 OR TMMenuOwned = 1)">#(loc.FinishMenuSelection)</Label>
+      <Label X="16" Y="178" Width="-16" Height="77"
+             VisibleCondition="WixStdBARestartRequired AND (WixBundleAction = 6 OR WixBundleAction = 7 OR WixBundleAction = 8) AND (TMUseStartMenu = 1 OR TMMenuOwned = 1)">#(loc.RestartMenuSelection)</Label>
+      <!-- WixStdBA handles LaunchButton by name. A theme Panel supports Hyperlink, not Button. -->
+      <Panel X="-128" Y="-12" Width="168" Height="28"
+             VisibleCondition="NOT WixStdBARestartRequired AND (WixBundleAction = 6 OR WixBundleAction = 7 OR WixBundleAction = 8) AND (TMUseStartMenu = 1 OR TMMenuOwned = 1)">
+        <Hyperlink Name="LaunchButton" X="0" Y="0" Width="168" Height="28" FontId="2" TabStop="yes" HideWhenDisabled="yes">#(loc.SuccessLaunchButton)</Hyperlink>
+      </Panel>
+      <Label X="16" Y="115" Width="-16" Height="48" VisibleCondition="WixStdBARestartRequired">
+        <Text>#(loc.SuccessRestartText)</Text><Text Condition="WixBundleAction = 3 OR WixBundleAction = 4">#(loc.SuccessUninstallRestartText)</Text>
+      </Label>
+      <Button Name="SuccessRestartButton" X="16" Y="-12" Width="145" Height="28" TabStop="yes" HideWhenDisabled="yes">#(loc.SuccessRestartButton)</Button>
+      <Button Name="SuccessCloseButton" X="-16" Y="-12" Width="102" Height="28" TabStop="yes"><Text>#(loc.SuccessCloseButton)</Text><CloseWindowAction/></Button>
+    </Page>
+    <Page Name="Failure">
+      <Label X="16" Y="54" Width="-16" Height="48" FontId="1">
+        <Text>#(loc.FailureHeader)</Text><Text Condition="WixBundleAction = 5">#(loc.FailureCacheHeader)</Text>
+        <Text Condition="WixBundleAction = 2">#(loc.FailureLayoutHeader)</Text><Text Condition="WixBundleAction = 6">#(loc.FailureInstallHeader)</Text>
+        <Text Condition="WixBundleAction = 7">#(loc.FailureModifyHeader)</Text><Text Condition="WixBundleAction = 8">#(loc.FailureRepairHeader)</Text>
+        <Text Condition="WixBundleAction = 3 OR WixBundleAction = 4">#(loc.FailureUninstallHeader)</Text>
+      </Label>
+      <Hypertext Name="FailureMessageText" X="16" Y="115" Width="-16" Height="70" TabStop="yes" HideWhenDisabled="yes"/>
+      <Hypertext Name="FailureLogFileLink" X="16" Y="195" Width="-16" Height="52" TabStop="yes" HideWhenDisabled="yes">#(loc.FailureHyperlinkLogText)</Hypertext>
+      <Label X="16" Y="257" Width="-16" Height="45" VisibleCondition="WixStdBARestartRequired">#(loc.FailureRestartText)</Label>
+      <Button Name="FailureRestartButton" X="16" Y="-12" Width="145" Height="28" TabStop="yes" HideWhenDisabled="yes">#(loc.FailureRestartButton)</Button>
+      <Button Name="FailureCloseButton" X="-16" Y="-12" Width="102" Height="28" TabStop="yes"><Text>#(loc.FailureCloseButton)</Text><CloseWindowAction/></Button>
+    </Page>
+  </Window>
+</Theme>

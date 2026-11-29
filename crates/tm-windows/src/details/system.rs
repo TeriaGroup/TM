@@ -6,6 +6,7 @@ use std::{
     mem::{offset_of, size_of},
     sync::OnceLock,
 };
+use tm_core::ProcessKey;
 use windows_sys::{
     Win32::System::{
         LibraryLoader::{GetModuleHandleW, GetProcAddress},
@@ -50,6 +51,12 @@ pub(super) struct Reader {
 }
 impl Reader {
     pub fn read(&mut self) -> Option<Vec<Seed>> {
+        self.read_with_threads(|_, _| {})
+    }
+    pub(super) fn read_with_threads(
+        &mut self,
+        observe: impl FnMut(ProcessKey, &[u8]),
+    ) -> Option<Vec<Seed>> {
         // Microsoft recommends resolving this optional API at runtime.
         static QUERY: OnceLock<Option<Query>> = OnceLock::new();
         let query = (*QUERY.get_or_init(|| unsafe {
@@ -85,7 +92,7 @@ impl Reader {
             let bytes = unsafe {
                 std::slice::from_raw_parts(self.buffer.as_ptr().cast::<u8>(), used as usize)
             };
-            let rows = parse(bytes)?;
+            let rows = parse_with_threads(bytes, observe)?;
             let me = std::process::id();
             let expected = match self.self_stamp {
                 Some(v) => v,
@@ -124,7 +131,14 @@ fn disk_extension(bytes: &[u8]) -> Option<Counts> {
     };
     ((c.read == 0 || c.reads != 0) && (c.write == 0 || c.writes != 0)).then_some(c)
 }
+#[cfg(test)]
 fn parse(bytes: &[u8]) -> Option<Vec<Seed>> {
+    parse_with_threads(bytes, |_, _| {})
+}
+fn parse_with_threads(
+    bytes: &[u8],
+    mut observe: impl FnMut(ProcessKey, &[u8]),
+) -> Option<Vec<Seed>> {
     let base = bytes.as_ptr() as usize;
     let mut rows = Vec::new();
     let mut offset = 0usize;
@@ -172,6 +186,14 @@ fn parse(bytes: &[u8]) -> Option<Vec<Seed>> {
         // The Windows 10/11 layout of the SDK's reserved prefixes is the
         // SYSTEM_PROCESS_INFORMATION layout published in the phnt headers.
         let stamp = count(&h.Reserved1, 24).filter(|n| *n > 0);
+        let pid = u32::try_from(h.UniqueProcessId as usize).ok()?;
+        observe(
+            ProcessKey {
+                pid,
+                created_at: stamp,
+            },
+            &record[size_of::<Header>()..ext],
+        );
         let io_bytes = record.get(offset_of!(Header, Reserved7)..)?;
         let io = (|| {
             Some(Counts {
@@ -182,7 +204,7 @@ fn parse(bytes: &[u8]) -> Option<Vec<Seed>> {
             })
         })();
         rows.push(Seed {
-            pid: u32::try_from(h.UniqueProcessId as usize).ok()?,
+            pid,
             parent: u32::try_from(h.Reserved2 as usize).ok()?,
             threads: h.NumberOfThreads,
             priority: h.BasePriority,

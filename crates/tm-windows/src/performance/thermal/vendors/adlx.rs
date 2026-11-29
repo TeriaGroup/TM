@@ -3,6 +3,7 @@
 use super::{Library, Resource, Unit, system_library};
 use ::adlx::{Gpu, GpuList, Interface, PerformanceMonitoringServices, ffi};
 use std::{ffi::CStr, ptr::null_mut};
+mod sam;
 
 pub(super) struct Adlx {
     system: *mut ffi::IADLXSystem,
@@ -34,14 +35,19 @@ impl Adlx {
             })
         }
     }
-    fn interfaces(&self) -> Option<(GpuList, PerformanceMonitoringServices)> {
+    fn gpu_list(&self) -> Option<GpuList> {
         unsafe {
             let v = (*(*self.system).pVtbl).GetGPUs?;
             let mut list = null_mut();
             if v(self.system, &mut list) != 0 || list.is_null() {
                 return None;
             }
-            let list = GpuList::from_raw(list);
+            Some(GpuList::from_raw(list))
+        }
+    }
+    fn interfaces(&self) -> Option<(GpuList, PerformanceMonitoringServices)> {
+        let list = self.gpu_list()?;
+        unsafe {
             let mut services = null_mut();
             if ((*(*self.system).pVtbl).GetPerformanceMonitoringServices?)(
                 self.system,
@@ -53,6 +59,63 @@ impl Adlx {
             }
             Some((list, PerformanceMonitoringServices::from_raw(services)))
         }
+    }
+    pub(super) fn profile(&self, pnp: &str) -> Option<Vec<crate::performance::diagnostics::Fact>> {
+        use crate::performance::diagnostics::fact;
+        let gpu = Self::gpu(&self.gpu_list()?, pnp)?;
+        let mut out = vec![];
+        if let Some(state) = sam::state(self, &gpu) {
+            fact(
+                &mut out,
+                "Интерфейсы",
+                "Resizable BAR",
+                state,
+                "AMD ADLX · Smart Access Memory",
+            );
+        }
+        unsafe {
+            let mut mib = 0;
+            if let Some(f) = gpu.vtable().TotalVRAM
+                && f(gpu.as_raw(), &mut mib) == 0
+                && !matches!(mib, 0 | u32::MAX)
+            {
+                fact(
+                    &mut out,
+                    "Память",
+                    "Объём видеопамяти",
+                    format!("{mib} МиБ"),
+                    "AMD ADLX",
+                );
+            }
+            let mut value = std::ptr::null();
+            if let Some(f) = gpu.vtable().VRAMType
+                && f(gpu.as_raw(), &mut value) == 0
+                && !value.is_null()
+            {
+                fact(
+                    &mut out,
+                    "Память",
+                    "Тип видеопамяти",
+                    CStr::from_ptr(value).to_string_lossy(),
+                    "AMD ADLX",
+                );
+            }
+            let (mut part, mut ver, mut date) =
+                (std::ptr::null(), std::ptr::null(), std::ptr::null());
+            if let Some(f) = gpu.vtable().BIOSInfo
+                && f(gpu.as_raw(), &mut part, &mut ver, &mut date) == 0
+                && !ver.is_null()
+            {
+                fact(
+                    &mut out,
+                    "Адаптер",
+                    "Версия VBIOS",
+                    CStr::from_ptr(ver).to_string_lossy(),
+                    "AMD ADLX",
+                );
+            }
+        }
+        Some(out)
     }
     fn gpu(list: &GpuList, wanted: &str) -> Option<Gpu> {
         let size = list.size();
@@ -111,6 +174,14 @@ impl Adlx {
                 }
             };
         }
+        metric!(
+            is_supported_gpu_usage,
+            usage,
+            "gpu-activity",
+            "Загрузка GPU по данным драйвера",
+            Percent,
+            1.
+        );
         metric!(
             is_supported_gpu_hotspot_temperature,
             hotspot_temperature,

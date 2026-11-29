@@ -89,6 +89,7 @@ pub enum Action {
     Efficiency(ProcessKey, bool),
     Priority(ProcessKey, u32),
     Affinity(ProcessKey),
+    GpuPreference(ProcessKey),
     Threads(ProcessKey),
     Virtualization(ProcessKey, bool),
     Location(ProcessKey),

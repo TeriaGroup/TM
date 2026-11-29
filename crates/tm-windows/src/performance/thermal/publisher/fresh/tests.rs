@@ -32,7 +32,7 @@ impl Fixture {
         loop {
             let raw = unsafe {
                 OpenEventW(
-                    super::super::EVENT_MODIFY_STATE,
+                    windows_sys::Win32::System::Threading::EVENT_MODIFY_STATE,
                     0,
                     wide(&format!("{name}.Refresh")).as_ptr(),
                 )
@@ -87,6 +87,7 @@ fn csharp_publisher_to_rust_readout_rejects_old_samples_and_never_substitutes_an
                 "SensorWire.cs",
                 "SensorEndpoint.cs",
                 "NvidiaModule.cs",
+                "PawnSensorModule.cs",
                 "NvidiaThermals.cs",
                 r"tests\HotspotFixture.cs",
             ]
@@ -123,5 +124,21 @@ fn csharp_publisher_to_rust_readout_rejects_old_samples_and_never_substitutes_an
         fresh_service(&base, Duration::from_millis(120), false),
         Err(DieState::Timeout)
     ));
+    fixture.stop();
+    let name = format!("{base}.Cpu");
+    let fixture = Fixture::start(&exe, &name, "cpu");
+    let pid = fixture.0.id();
+    let h = crate::open_process(
+        pid,
+        windows_sys::Win32::System::Threading::PROCESS_QUERY_LIMITED_INFORMATION,
+    )
+    .unwrap();
+    let key = tm_core::ProcessKey {
+        pid,
+        created_at: Some(crate::process_times(&h).unwrap().created_at),
+    };
+    let sample = crate::details::cpu_load::measure_from(&[key], &name).unwrap();
+    assert_eq!(sample.processors.unwrap()[0], Some(37.5));
+    assert!(sample.threads.iter().all(|t| t.pid == pid));
     fixture.stop();
 }

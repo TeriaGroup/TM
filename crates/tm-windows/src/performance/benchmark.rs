@@ -2,7 +2,7 @@ use std::{
     mem::{offset_of, size_of},
     sync::atomic::AtomicBool,
 };
-pub use tm_core::membench::{Failure, Mode, ResultRow, Update};
+pub use tm_core::membench::{Failure, Mode, Operation, ResultRow, Update};
 use windows_sys::Win32::System::{Kernel::PROCESSOR_NUMBER, SystemInformation::*, Threading::*};
 pub fn available_bytes() -> Option<u64> {
     let mut s = MEMORYSTATUSEX {
@@ -19,9 +19,22 @@ impl Drop for Pin {
         }
     }
 }
-fn pin() -> Option<(Pin, PROCESSOR_NUMBER)> {
-    let mut p = PROCESSOR_NUMBER::default();
-    unsafe { GetCurrentProcessorNumberEx(&mut p) };
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WorkerCpu {
+    pub group: u16,
+    pub number: u8,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Placement {
+    pub cpu: Option<WorkerCpu>,
+    pub largest_cache: Option<usize>,
+}
+fn pin_to(cpu: WorkerCpu) -> Option<(Pin, PROCESSOR_NUMBER)> {
+    let p = PROCESSOR_NUMBER {
+        Group: cpu.group,
+        Number: cpu.number,
+        ..Default::default()
+    };
     let a = GROUP_AFFINITY {
         Mask: 1usize.checked_shl(p.Number.into())?,
         Group: p.Group,
@@ -75,33 +88,67 @@ fn local_caches(p: &PROCESSOR_NUMBER) -> ([Option<usize>; 3], usize) {
     }
     (levels, line)
 }
-/// Called on the dedicated benchmark worker. Keep the working sets local to its actual core/CCD.
+/// Reserve at most a quarter of currently available physical memory. Rechecked by the worker.
+pub fn fits(mib: usize, available: Option<u64>) -> bool {
+    (1..=1024).contains(&mib) && available.is_some_and(|n| ((mib as u64) << 20) <= n / 4)
+}
 pub fn run(
     mode: Mode,
     mib: usize,
     stop: &AtomicBool,
     notify: impl FnMut(Update),
 ) -> Result<(), Failure> {
-    let bytes = mib
-        .checked_mul(1 << 20)
-        .filter(|_| (1..=1024).contains(&mib))
-        .ok_or(Failure::Memory)?;
-    if available_bytes().is_none_or(|n| bytes as u64 > n / 4) {
+    run_on(mode, mib, None, stop, |_| {}, notify)
+}
+pub fn run_on(
+    mode: Mode,
+    mib: usize,
+    preferred: Option<WorkerCpu>,
+    stop: &AtomicBool,
+    placed: impl FnOnce(Placement),
+    notify: impl FnMut(Update),
+) -> Result<(), Failure> {
+    if !fits(mib, available_bytes()) {
         return Err(Failure::Memory);
     }
-    let bound = pin();
+    let mut current = PROCESSOR_NUMBER::default();
+    unsafe { GetCurrentProcessorNumberEx(&mut current) };
+    let bound = preferred.and_then(pin_to).or_else(|| {
+        pin_to(WorkerCpu {
+            group: current.Group,
+            number: current.Number,
+        })
+    });
     let (caches, line_bytes) = bound
         .as_ref()
         .map(|(_, p)| local_caches(p))
         .unwrap_or(([None; 3], 64));
+    placed(Placement {
+        cpu: bound.as_ref().map(|(_, p)| WorkerCpu {
+            group: p.Group,
+            number: p.Number,
+        }),
+        largest_cache: caches.into_iter().flatten().filter(|&n| n != 0).max(),
+    });
     tm_core::membench::run(
         tm_core::membench::Config {
             mode,
-            memory_bytes: bytes,
+            memory_bytes: mib << 20,
             caches,
             line_bytes,
         },
         stop,
         notify,
     )
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn preflight_and_worker_share_the_inclusive_memory_budget() {
+        assert!(fits(64, Some(256 << 20)));
+        assert!(!fits(64, Some((256 << 20) - 1)));
+        assert!(!fits(64, None));
+        assert!(!fits(usize::MAX, Some(u64::MAX)));
+    }
 }

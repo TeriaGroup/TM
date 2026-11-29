@@ -1,15 +1,67 @@
 use super::wide_text;
 use std::ptr::null_mut;
 use windows_sys::Win32::System::{Registry::*, SystemInformation::*};
+mod identity;
+
+pub(super) fn processor_counters(
+    r: &mut super::Resource,
+    logical: u32,
+    parking: &super::pdh::Values,
+    frequency: &super::pdh::Values,
+) {
+    if logical == 0 {
+        return;
+    }
+    // Exclude _Total and per-node totals; they are not additional processors.
+    let instances = |key: &str| {
+        key.split_once(',').is_some_and(|(node, processor)| {
+            node.parse::<u32>().is_ok() && processor.parse::<u32>().is_ok()
+        })
+    };
+    let mut seen = 0;
+    let mut parked = 0;
+    for (key, &value) in parking {
+        if instances(key) && matches!(value, 0. | 1.) {
+            seen += 1;
+            parked += u32::from(value == 1.);
+        }
+    }
+    if seen == logical {
+        r.add(
+            "Припарковано логических процессоров",
+            format!("{parked} из {logical}"),
+        );
+    }
+    let mut clocks = frequency
+        .iter()
+        .filter(|(key, mhz)| instances(key) && **mhz > 0. && **mhz <= 20000.)
+        .map(|(_, &mhz)| mhz);
+    if let Some(first) = clocks.next() {
+        let (n, min, max) = clocks.fold((1, first, first), |(n, min, max), v| {
+            (n + 1, min.min(v), max.max(v))
+        });
+        if n == logical {
+            let value = if min == max {
+                format!("{min:.0} МГц")
+            } else {
+                format!("{min:.0}–{max:.0} МГц")
+            };
+            r.add("Частоты логических процессоров по данным Windows", value);
+        }
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Hardware {
+    pub profile: std::sync::Arc<Vec<super::diagnostics::Fact>>,
     pub modules: std::sync::Arc<[super::memory::Dimm]>,
     pub cpu: String,
     pub rated_mhz: Option<u32>,
     pub cores: usize,
+    pub core_classes: std::collections::BTreeMap<u8, usize>,
     pub sockets: usize,
     pub caches: [u64; 3],
+    pub largest_data_cache: Option<usize>,
     pub memory_slots: usize,
     pub undescribed_slots: usize,
     pub occupied: usize,
@@ -22,6 +74,7 @@ pub(super) struct Hardware {
 impl Hardware {
     pub fn read() -> Self {
         let mut result = Self::default();
+        let mut caches = std::collections::BTreeMap::new();
         let subkey: Vec<_> = r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"
             .encode_utf16()
             .chain(Some(0))
@@ -76,13 +129,25 @@ impl Hardware {
                     #[allow(non_upper_case_globals)]
                     // Windows SDK names for processor relationships.
                     match relation {
-                        RelationProcessorCore => result.cores += 1,
+                        RelationProcessorCore => {
+                            result.cores += 1;
+                            // PROCESSOR_RELATIONSHIP begins after the 8-byte header.
+                            if let Some(&class) = entries[..len].get(9) {
+                                *result.core_classes.entry(class).or_default() += 1;
+                            }
+                        }
                         RelationProcessorPackage => result.sockets += 1,
-                        RelationCache if len >= 16 => {
+                        RelationCache if len >= 20 => {
                             let level = entries[8] as usize;
                             let bytes = u32::from_le_bytes(entries[12..16].try_into().unwrap());
                             if (1..=3).contains(&level) {
                                 result.caches[level - 1] += u64::from(bytes);
+                                let kind = i32::from_le_bytes(entries[16..20].try_into().unwrap());
+                                let line = u16::from_le_bytes(entries[10..12].try_into().unwrap());
+                                if bytes > 0 {
+                                    *caches.entry((level, kind, bytes, line)).or_insert(0usize) +=
+                                        1;
+                                }
                             }
                         }
                         _ => {}
@@ -106,6 +171,12 @@ impl Hardware {
                 }
             }
         }
+        result.largest_data_cache = caches
+            .keys()
+            .filter(|(_, kind, _, _)| *kind == CacheData || *kind == CacheUnified)
+            .map(|(_, _, size, _)| *size as usize)
+            .max();
+        result.profile = std::sync::Arc::new(identity::profile(&result, caches));
         result
     }
 
@@ -128,5 +199,45 @@ impl Hardware {
                 .filter(|v| installed().all(|m| m.form == Some(*v)));
         }
         self.modules = modules.into();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn parking_and_clocks_require_complete_independent_windows_counters() {
+        let mut parking = [
+            ("0,0".into(), 0.),
+            ("1,0".into(), 1.),
+            ("0,_Total".into(), 1.),
+            ("_Total".into(), 1.),
+        ]
+        .into();
+        let mut freq = [
+            ("0,0".into(), 1600.),
+            ("1,0".into(), 3200.),
+            ("1,_Total".into(), 9000.),
+        ]
+        .into();
+        let sample = |p: &super::super::pdh::Values, f: &super::super::pdh::Values| {
+            let mut cpu = super::super::Resource::new("cpu", "", "", super::super::Kind::Cpu);
+            processor_counters(&mut cpu, 2, p, f);
+            cpu.details
+        };
+        let rows = sample(&parking, &freq);
+        assert_eq!(rows[0].1, "1 из 2");
+        assert_eq!(rows[1].1, "1600–3200 МГц");
+        parking.insert("0,0".into(), 1.);
+        assert_eq!(sample(&parking, &freq)[0].1, "2 из 2");
+        parking.insert("0,0".into(), 0.);
+        parking.insert("1,0".into(), 0.);
+        assert_eq!(sample(&parking, &freq)[0].1, "0 из 2");
+        parking.insert("0,0".into(), 2.);
+        let rows = sample(&parking, &freq);
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].0.starts_with("Частоты"));
+        freq.remove("1,0");
+        assert!(sample(&parking, &freq).is_empty());
     }
 }

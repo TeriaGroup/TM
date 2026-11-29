@@ -142,11 +142,16 @@ impl Modules {
         let all = &r.diagnostics.modules;
         ui.horizontal_wrapped(|ui| {
             ui.heading("Модули памяти");
-            if !all.is_empty() {
+            if !all.is_empty() || !r.diagnostics.sensors.is_empty() || !r.diagnostics.spd.is_empty()
+            {
                 crate::appearance::copy_button(
                     ui,
                     "dimm-copy",
-                    "Копировать слоты",
+                    if all.is_empty() {
+                        "Копировать показания"
+                    } else {
+                        "Копировать слоты"
+                    },
                     || self.report(r),
                 );
             }

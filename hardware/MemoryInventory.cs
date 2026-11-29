@@ -27,7 +27,11 @@ namespace TM.Hardware {
                             if(length==0) continue;
                             var bytes=new byte[length];
                             for(ushort i=0;i<length;i++){if(stop.IsCancellationRequested)return inv;bytes[i]=a.At(i);}
-                            Save(raw,"SPD "+controller+" / 0x"+address.ToString("X2"),bytes);
+                             string slot="SPD "+controller+" / 0x"+address.ToString("X2");
+                             if(Save(raw,slot,bytes) && inv.Power.Count<8){
+                                 var pmic=DimmVoltage.Identify(b,address,slot,bytes);
+                                 if(pmic!=null)inv.Power.Add(pmic);
+                             }
                         } catch { }
                     }
                 }
@@ -42,9 +46,10 @@ namespace TM.Hardware {
             for(int i=0;i<n;++i){crc^=(ushort)(b[i]<<8);for(int j=0;j<8;++j)crc=(ushort)((crc&0x8000)!=0?(crc<<1)^0x1021:crc<<1);}
             return crc==(b[n]|b[n+1]<<8);
         }
-        static void Save(List<Dump> dst,string slot,byte[] b) {
-            if(dst.Count>=32 || b==null || !(b.Length==512&&b[2]==0x0c&&Check(b,126) || b.Length==1024&&b[2]==0x12&&Check(b,510)))return;
+        static bool Save(List<Dump> dst,string slot,byte[] b) {
+            if(dst.Count>=32 || b==null || !(b.Length==512&&b[2]==0x0c&&Check(b,126) || b.Length==1024&&b[2]==0x12&&Check(b,510)))return false;
             dst.Add(new Dump{slot=slot,hex=BitConverter.ToString(b).Replace("-","")});
+            return true;
         }
         static ManagementBaseObject Get(ManagementObject o,string method,string input,uint number,string result){
             using(var p=o.GetMethodParameters(method)){

@@ -1,4 +1,9 @@
+use super::diagnostics::{Fact, fact};
 use super::{Kind, Resource, Series, Unit, pdh::Values, storage, wide_text};
+use std::sync::Arc;
+pub(super) mod capabilities;
+mod identity;
+pub(super) use identity::Raster;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     net::{Ipv4Addr, Ipv6Addr},
@@ -237,7 +242,9 @@ fn link_utilization(rx: f64, tx: f64, rx_link: u64, tx_link: u64) -> Option<f32>
 }
 
 pub(super) struct Adapter {
+    pub(super) profile: Arc<Vec<Fact>>,
     pub(super) vendor: Option<u32>,
+    dxgi_pci: Option<[u32; 3]>,
     id: String,
     name: String,
     dedicated: u64,
@@ -250,6 +257,25 @@ pub(super) struct Adapter {
     kmt: Option<super::extra::Kmt>,
 }
 impl Adapter {
+    pub(super) fn board_profile(&mut self, raster: Raster) {
+        if let Some(ids) = self.dxgi_pci {
+            let out = Arc::make_mut(&mut self.profile);
+            identity::board(out, ids);
+            let spec = identity::reference(out, ids[0], ids[1]);
+            raster.fillrates(out, spec);
+        }
+    }
+    pub(super) fn luid(&self) -> Option<u64> {
+        let (high, low) = self.id.strip_prefix("0x")?.split_once("_0x")?;
+        Some(
+            (u64::from(u32::from_str_radix(high, 16).ok()?) << 32)
+                | u64::from(u32::from_str_radix(low, 16).ok()?),
+        )
+    }
+    pub(super) fn physical(&self) -> Option<(&super::extra::Kmt, u32)> {
+        let kmt = self.kmt.as_ref()?;
+        (self.kind == Kind::Gpu && !kmt.linked()).then_some((kmt, self.vendor?))
+    }
     pub fn graphics_memory(&self) -> Option<super::paging::GpuMemory> {
         (self.kind == Kind::Gpu).then(|| super::paging::GpuMemory {
             name: self.name.clone(),
@@ -275,8 +301,26 @@ pub(super) fn adapters() -> Vec<Adapter> {
             if desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 {
                 continue;
             }
+            let mut profile = Vec::new();
+            identity::ids(
+                &mut profile,
+                [desc.VendorId, desc.DeviceId, desc.SubSysId, desc.Revision],
+                "DXGI",
+            );
+            identity::memory(
+                &mut profile,
+                [
+                    desc.DedicatedVideoMemory,
+                    desc.DedicatedSystemMemory,
+                    desc.SharedSystemMemory,
+                ]
+                .map(|n| Some(n as u64)),
+                "DXGI",
+            );
             adapters.push(Adapter {
+                profile: Arc::new(profile),
                 vendor: Some(desc.VendorId),
+                dxgi_pci: Some([desc.VendorId, desc.DeviceId, desc.SubSysId]),
                 id: format!(
                     "0x{:08x}_0x{:08x}",
                     desc.AdapterLuid.HighPart as u32, desc.AdapterLuid.LowPart
@@ -306,6 +350,23 @@ pub(super) fn adapters() -> Vec<Adapter> {
                 .as_ref()
                 .and_then(super::extra::Kmt::hybrid_integrated);
         }
+        let profile = Arc::make_mut(&mut a.profile);
+        if let Some(integrated) = a.integrated {
+            fact(
+                profile,
+                "Адаптер",
+                "Тип графики",
+                if integrated {
+                    "Встроенная"
+                } else {
+                    "Дискретная"
+                },
+                "DXCore / WDDM",
+            );
+        }
+        if let Some(kmt) = &a.kmt {
+            kmt.profile(profile);
+        }
     }
     adapters.retain(|a| {
         a.kind != Kind::Gpu
@@ -315,6 +376,23 @@ pub(super) fn adapters() -> Vec<Adapter> {
                 .is_some_and(super::extra::Kmt::indirect_display_only)
     });
     adapters
+}
+
+/// Same numbering as the performance panel. A preference identifies a physical renderer
+/// by VEN/DEV/SUBSYS, not by its display name, the enumeration index or a boot-local LUID.
+pub(crate) fn render_adapters() -> Vec<(usize, String, [u32; 3])> {
+    adapters()
+        .into_iter()
+        .filter(|a| a.kind == Kind::Gpu)
+        .enumerate()
+        .filter_map(|(index, a)| {
+            let pci = a.dxgi_pci?;
+            a.kmt
+                .as_ref()?
+                .selectable_renderer()
+                .then_some((index, a.name, pci))
+        })
+        .collect()
 }
 
 fn extend_dxcore(adapters: &mut Vec<Adapter>) {
@@ -369,6 +447,7 @@ fn extend_dxcore(adapters: &mut Vec<Adapter>) {
                     .ok()
                     .map(|_| flag != 0);
                 if let Some(existing) = adapters.iter_mut().find(|a| a.id == id) {
+                    identity::apis(Arc::make_mut(&mut existing.profile), &adapter);
                     existing.version = version;
                     existing.integrated = integrated.or(existing.integrated);
                     continue;
@@ -397,14 +476,31 @@ fn extend_dxcore(adapters: &mut Vec<Adapter>) {
                     )
                     .ok()
                     .map(|_| hwid.vendorID);
+                let capacities = [
+                    property(DedicatedAdapterMemory),
+                    property(DedicatedSystemMemory),
+                    property(SharedSystemMemory),
+                ];
+                let mut profile = Vec::new();
+                if vendor.is_some() {
+                    identity::ids(
+                        &mut profile,
+                        [hwid.vendorID, hwid.deviceID, hwid.subSysID, hwid.revision],
+                        "DXCore",
+                    );
+                }
+                identity::apis(&mut profile, &adapter);
+                identity::memory(&mut profile, capacities, "DXCore");
                 adapters.push(Adapter {
+                    profile: Arc::new(profile),
                     vendor,
+                    dxgi_pci: None,
                     id,
                     name,
-                    dedicated: property(DedicatedAdapterMemory).unwrap_or(0),
-                    dedicated_system: property(DedicatedSystemMemory),
+                    dedicated: capacities[0].unwrap_or(0),
+                    dedicated_system: capacities[1],
                     integrated,
-                    shared: property(SharedSystemMemory).unwrap_or(0),
+                    shared: capacities[2].unwrap_or(0),
                     kind,
                     version,
                     driver: Default::default(),
@@ -679,6 +775,7 @@ pub(super) fn gpus(
             adapter.map(|a| a.shared as f64).filter(|c| *c > 0.0),
         ));
         if let Some(a) = adapter {
+            r.diagnostics.profile = a.profile.clone();
             r.diagnostics.vendor = a.vendor;
             r.diagnostics.integrated_gpu = a.integrated;
             a.driver.describe(&mut r);
@@ -731,7 +828,9 @@ mod tests {
     #[test]
     fn process_columns_keep_distinct_accelerators_and_sum_device_memory() {
         let device = |id: &str, kind| Adapter {
+            profile: Default::default(),
             vendor: None,
+            dxgi_pci: None,
             id: id.into(),
             name: id.into(),
             dedicated: 0,

@@ -5,6 +5,7 @@ use super::{Kind, Resource, Unit, pdh::Values};
 use crate::installation::program_files;
 pub(super) use publisher::Reader;
 pub(super) use vendors::Drivers;
+pub(super) use vendors::system_library;
 
 pub(super) fn processor(r: &mut Resource, precise: Values, mut zones: Values) {
     for (id, t) in precise {
@@ -29,6 +30,17 @@ fn text(b: &[u8]) -> String {
         .trim()
         .into()
 }
+fn driver_load_fallback(r: &mut Resource) {
+    if let Some(sensor) = r.diagnostics.get("gpu-activity")
+        && let Some(busy) = r
+            .series
+            .iter_mut()
+            .find(|s| s.key == "busy" && s.value.is_none())
+    {
+        busy.value = sensor.series.value;
+        busy.label = format!("Загрузка · {}", sensor.source);
+    }
+}
 pub(super) fn extend(
     resources: &mut [Resource],
     drivers: &mut Drivers,
@@ -37,6 +49,7 @@ pub(super) fn extend(
 ) {
     for r in resources.iter_mut().filter(|r| r.kind == Kind::Gpu) {
         drivers.sample(r);
+        driver_load_fallback(r);
     }
     reader.sample(resources);
     if hwinfo_fallback {
@@ -104,5 +117,40 @@ pub(super) fn extend(
                 ));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn driver_activity_only_replaces_missing_windows_load() {
+        let mut gpu = Resource::new("gpu", "", "", Kind::Gpu);
+        gpu.series.push(super::super::Series::new(
+            "busy",
+            "Загрузка",
+            Unit::Percent,
+            None,
+            Some(100.),
+        ));
+        let d = &mut gpu.diagnostics;
+        for invalid in [f64::NAN, -1., 101.] {
+            d.sensor("gpu-activity", "", Unit::Percent, invalid, "AMD ADLX");
+        }
+        d.sensor("gpu-memory-activity", "", Unit::Percent, 98., "AMD ADL");
+        driver_load_fallback(&mut gpu);
+        assert!(gpu.series[0].value.is_none());
+        gpu.diagnostics
+            .sensor("gpu-activity", "", Unit::Percent, 31., "AMD ADLX");
+        gpu.diagnostics
+            .sensor("gpu-activity", "", Unit::Percent, 65., "AMD ADL");
+        gpu.series[0].value = Some(0.);
+        driver_load_fallback(&mut gpu);
+        assert_eq!(gpu.series[0].value, Some(0.));
+        assert_eq!(gpu.series[0].label, "Загрузка");
+        gpu.series[0].value = None;
+        driver_load_fallback(&mut gpu);
+        assert_eq!(gpu.series[0].value, Some(31.));
+        assert!(gpu.series[0].label.contains("AMD ADLX"));
     }
 }

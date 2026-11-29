@@ -18,6 +18,67 @@ pub(super) struct Kmt {
     topology: wddm::Topology,
 }
 impl Kmt {
+    pub(super) fn linked(&self) -> bool {
+        self.topology.linked
+    }
+    pub(super) fn address(&self) -> Option<[u32; 3]> {
+        let a = self.query::<D3DKMT_ADAPTERADDRESS>(KMTQAITYPE_ADAPTERADDRESS)?;
+        (!self.linked() && a.BusNumber <= 255 && a.DeviceNumber < 32 && a.FunctionNumber < 8)
+            .then_some([a.BusNumber, a.DeviceNumber, a.FunctionNumber])
+    }
+    pub(super) fn profile(&self, out: &mut Vec<super::diagnostics::Fact>) {
+        use super::diagnostics::fact;
+        if self.linked() {
+            return;
+        }
+        if let Some(gl) = self.query::<D3DKMT_OPENGLINFO>(KMTQAITYPE_UMOPENGLINFO)
+            && !wide_text(&gl.UmdOpenGlIcdFileName).trim().is_empty()
+        {
+            fact(
+                out,
+                "Технологии",
+                "OpenGL",
+                "Драйвер OpenGL зарегистрирован",
+                "WDDM · ICD адаптера",
+            );
+        }
+        if let Some(i) = self.query::<D3DKMT_ADAPTERREGISTRYINFO>(KMTQAITYPE_ADAPTERREGISTRYINFO) {
+            fact(out, "Адаптер", "Тип чипа", wide_text(&i.ChipType), "WDDM");
+            fact(
+                out,
+                "Адаптер",
+                "Описание видеопрошивки",
+                wide_text(&i.BiosString),
+                "WDDM",
+            );
+        }
+        if let Some(c) = self.query::<D3DKMT_ADAPTER_PERFDATACAPS>(KMTQAITYPE_ADAPTERPERFDATA_CAPS)
+        {
+            for (label, n) in [
+                ("Максимум памяти", c.MaxMemoryBandwidth),
+                ("Максимум PCIe", c.MaxPCIEBandwidth),
+            ] {
+                if n > 0 && n != u64::MAX {
+                    fact(
+                        out,
+                        "Пропускная способность по паспорту",
+                        label,
+                        super::Unit::BytesPerSecond.format(Some(n as f64)),
+                        "WDDM · предел драйвера",
+                    );
+                }
+            }
+        }
+    }
+    pub(super) fn selectable_renderer(&self) -> bool {
+        // The PCI devnode is absent for linked groups and indirect virtual display nodes.
+        self.pci.is_some()
+            && self
+                .query::<D3DKMT_ADAPTERTYPE>(KMTQAITYPE_ADAPTERTYPE)
+                .is_some_and(
+                    |ty| unsafe { ty.Anonymous.Value } & (1 | (1 << 2) | (1 << 6) | (1 << 11)) == 1,
+                )
+    }
     pub fn indirect_display_only(&self) -> bool {
         self.query::<D3DKMT_ADAPTERTYPE>(KMTQAITYPE_ADAPTERTYPE)
             .is_some_and(|ty| display_only(unsafe { ty.Anonymous.Value }))
@@ -128,26 +189,11 @@ impl Kmt {
                 );
             }
         }
-        if let Some(address) = self
-            .query::<D3DKMT_ADAPTERADDRESS>(KMTQAITYPE_ADAPTERADDRESS)
-            .filter(|p| {
-                !self.topology.linked
-                    && p.BusNumber <= 255
-                    && p.DeviceNumber < 32
-                    && p.FunctionNumber < 8
-            })
-        {
-            r.diagnostics.pci = Some([
-                address.BusNumber,
-                address.DeviceNumber,
-                address.FunctionNumber,
-            ]);
+        if let Some(address @ [bus, device, function]) = self.address() {
+            r.diagnostics.pci = Some(address);
             r.add(
                 "Расположение",
-                format!(
-                    "Шина PCI {}, устройство {}, функция {}",
-                    address.BusNumber, address.DeviceNumber, address.FunctionNumber
-                ),
+                format!("Шина PCI {bus}, устройство {device}, функция {function}"),
             );
         }
     }

@@ -1,0 +1,50 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="TM — личный ярлык диспетчера задач" Manufacturer="DUFA14" Version="$(Version)"
+           UpgradeCode="AA49CE1F-2568-4B7F-8316-F4F48ED37644" ProductCode="$(MenuProductCode)" Scope="perUser" InstallerVersion="500" Language="1049" Codepage="1251">
+    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="Уже установлена более новая версия ярлыка TM."/>
+    <SummaryInformation Codepage="1251"/>
+    <MediaTemplate EmbedCab="yes"/>
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="TmMenuVendor" Name="DUFA14">
+        <Directory Id="TmMenuApp" Name="TM Start Menu"/>
+      </Directory>
+    </StandardDirectory>
+    <!-- Only the personal Programs tree, never the Windows/common shortcut. -->
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="PersonalTools" Name="System Tools"/>
+    </StandardDirectory>
+    <Property Id="TM_MACHINE_INSTALLED">
+      <RegistrySearch Id="FindMachineTM" Root="HKLM" Key="Software\DUFA14\TM" Name="Installed" Type="raw" Bitness="always64"/>
+    </Property>
+    <Binary Id="MenuInspector" SourceFile="$(MenuGuard)"/>
+    <CustomAction Id="InspectMenuSlot" BinaryRef="MenuInspector" DllEntry="InspectMenuSlot" Execute="immediate" Return="check"/>
+    <SetProperty Id="REINSTALL" Value="ALL" Before="CostInitialize" Sequence="both" Condition="Installed AND TM_APPLY AND NOT REMOVE AND NOT REINSTALL"/>
+    <Launch Condition="NOT ALLUSERS" Message="Этот режим доступен только для личного меню «Пуск»."/>
+    <Launch Condition="Installed OR TM_MACHINE_INSTALLED" Message="Сначала установите основную программу TM."/>
+    <Launch Condition="(Installed AND REMOVE) OR TmSlot = &quot;free&quot; OR ((Installed OR WIX_UPGRADE_DETECTED) AND TmSlot = &quot;ours&quot;)"
+            Message="В личном меню «Пуск» уже есть свой ярлык «Диспетчер задач». Он сохранён. Чтобы включить режим TM, сначала переименуйте свой ярлык."/>
+    <InstallUISequence>
+      <AppSearch After="CostFinalize"/>
+      <Custom Action="InspectMenuSlot" After="AppSearch"/>
+      <LaunchConditions After="InspectMenuSlot"/>
+    </InstallUISequence>
+    <InstallExecuteSequence>
+      <AppSearch After="CostFinalize"/>
+      <Custom Action="InspectMenuSlot" After="AppSearch"/>
+      <LaunchConditions After="InspectMenuSlot"/>
+      <CreateShortcuts Condition="TmSlot = &quot;free&quot; OR TmSlot = &quot;ours&quot;"/>
+      <RemoveShortcuts Condition="TmSlot = &quot;ours&quot;"/>
+    </InstallExecuteSequence>
+    <Component Id="UserMenuRoute" Directory="TmMenuApp" Guid="D8983FB7-C62B-4EC6-BA81-46442442DA2A" Bitness="always64">
+      <File Id="UserMenuLauncher" Source="$(MenuLauncher)"/>
+      <Shortcut Id="PersonalTaskManager" Directory="PersonalTools" Name="Task Manager" Target="[#UserMenuLauncher]"
+                DisplayResourceDll="[ProgramFiles64Folder]TM Task Manager\task-manager.exe" DisplayResourceId="202"
+                WorkingDirectory="TmMenuApp" Description="Открыть диспетчер задач TM; если TM удалён — диспетчер Windows.">
+        <ShortcutProperty Key="System.AppUserModel.ID" Value="DUFA14.TM.PersonalTaskManager"/>
+      </Shortcut>
+      <RegistryValue Root="HKCU" Key="Software\DUFA14\TM\StartMenuChoice" Name="Enabled" Type="integer" Value="1" KeyPath="yes"/>
+      <RemoveFolder Id="RemoveUserMenuApp" On="uninstall"/>
+    </Component>
+    <Feature Id="PersonalMenu"><ComponentRef Id="UserMenuRoute"/></Feature>
+  </Package>
+</Wix>

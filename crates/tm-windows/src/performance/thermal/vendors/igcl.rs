@@ -3,8 +3,10 @@
 use super::{Handle, Library, Resource, Unit, gpu_luid, system_library};
 use crate::performance::diagnostics::Diagnostics;
 use std::{
+    collections::BTreeMap,
     mem::{offset_of, size_of, zeroed},
     ptr::null_mut,
+    time::{Duration, Instant},
 };
 
 #[repr(C)]
@@ -47,14 +49,21 @@ struct Item {
 }
 impl Item {
     fn measurement(self, unit: Unit) -> Option<f64> {
-        if self.supported != 1 {
-            return None;
-        }
         let factor = match (unit, self.units) {
-            (Unit::Volts, 3) | (Unit::Celsius, 5) => 1.,
+            (Unit::Volts, 3) | (Unit::Celsius, 5) | (Unit::Mhz, 0) | (Unit::Rpm, 9) => 1.,
             (Unit::Volts, 13) => 0.001,
             _ => return None,
         };
+        let v = self.number()? * factor;
+        (unit != Unit::Volts || v > 0.).then_some(v)
+    }
+    fn seconds(self) -> Option<f64> {
+        self.number().filter(|&v| self.units == 7 && v >= 0.)
+    }
+    fn number(self) -> Option<f64> {
+        if self.supported != 1 {
+            return None;
+        }
         let raw = match self.ty {
             0 => (self.value as i8) as f64,
             1 => (self.value as u8) as f64,
@@ -68,8 +77,7 @@ impl Item {
             9 => f64::from_bits(self.value),
             _ => return None,
         };
-        let v = raw * factor;
-        (v.is_finite() && (unit != Unit::Volts || v > 0.)).then_some(v)
+        raw.is_finite().then_some(raw)
     }
 }
 #[repr(C)]
@@ -85,20 +93,22 @@ struct Psu {
 struct Telemetry<const FLAGS: usize> {
     size: u32,
     version: u8,
-    _time_and_energy: [Item; 2],
+    timestamp: Item,
+    _gpu_energy: Item,
     core_v: Item,
-    _clock: Item,
+    core_clock: Item,
     die_max: Item,
-    _activity: [Item; 3],
+    activity: [Item; 3],
     _gpu_limit: [u8; 5],
     _mem_energy: Item,
     mem_v: Item,
-    _clocks_and_bw: [Item; 4],
+    mem_clock: Item,
+    _effective_clock_and_bandwidth: [Item; 3],
     mem_t: Item,
     _mem_limit: [u8; FLAGS],
     _card_energy: Item,
     psus: [Psu; 5],
-    _fans: [Item; 5],
+    fans: [Item; 5],
     vr_t: Item,
     mem_vr_t: Item,
     sa_vr_t: Item,
@@ -115,6 +125,13 @@ impl<const FLAGS: usize> Telemetry<FLAGS> {
     fn publish(&self, d: &mut Diagnostics) {
         for (item, k, label, u) in [
             (self.core_v, "gpu-core-v", "Напряжение ядра", Unit::Volts),
+            (self.core_clock, "gpu-clock", "Частота ядра", Unit::Mhz),
+            (
+                self.mem_clock,
+                "gpu-mem-clock",
+                "Частота видеопамяти",
+                Unit::Mhz,
+            ),
             (
                 self.die_max,
                 "gpu-hotspot",
@@ -136,6 +153,18 @@ impl<const FLAGS: usize> Telemetry<FLAGS> {
         ] {
             if let Some(v) = item.measurement(u) {
                 d.sensor(k, label, u, v, "Intel IGCL");
+            }
+        }
+        for (index, item) in self.fans.iter().enumerate() {
+            if let Some(rpm) = item.measurement(Unit::Rpm) {
+                let fan = index + 1;
+                d.sensor(
+                    &format!("gpu-fan-{fan}"),
+                    &format!("Вентилятор {fan}"),
+                    Unit::Rpm,
+                    rpm,
+                    "Intel IGCL",
+                );
             }
         }
         if self.version > 0 {
@@ -190,6 +219,21 @@ type Close = unsafe extern "C" fn(Handle) -> u32;
 type Enum = unsafe extern "C" fn(Handle, *mut u32, *mut Handle) -> u32;
 type Props = unsafe extern "C" fn(Handle, *mut Device) -> u32;
 type Get<const FLAGS: usize> = unsafe extern "C" fn(Handle, *mut Telemetry<FLAGS>) -> u32;
+// ctl_pci_properties_t (igcl_api.h); address and speed each have their own header.
+#[repr(C)]
+#[derive(Default)]
+struct PciProperties {
+    size: u32,
+    version: u8,
+    address: [u32; 6],
+    speed_size: u32,
+    speed_version: u8,
+    generation: i32,
+    width: i32,
+    bandwidth: i64,
+    supported: u8,
+    enabled: u8,
+}
 pub(super) struct Igcl {
     _lib: Library,
     api: Handle,
@@ -198,6 +242,45 @@ pub(super) struct Igcl {
     properties: Props,
     v2: Option<Get<0>>,
     v1: Option<Get<5>>,
+    previous: BTreeMap<u64, Activity>,
+}
+
+struct Activity {
+    device: usize,
+    layout: (usize, u8),
+    at: Instant,
+    timestamp: f64,
+    counters: [Option<f64>; 3],
+}
+const MAX_INTERVAL: Duration = Duration::from_secs(10);
+impl Activity {
+    fn publish_since(&self, previous: &Self, d: &mut Diagnostics) {
+        let dt = self.timestamp - previous.timestamp;
+        if self.device != previous.device
+            || self.layout != previous.layout
+            || self.at.duration_since(previous.at) > MAX_INTERVAL
+            || !(dt > 0. && dt <= MAX_INTERVAL.as_secs_f64())
+        {
+            return;
+        }
+        let channels = [
+            ("gpu-activity", "Загрузка GPU по данным драйвера"),
+            ("gpu-render-activity", "Загрузка блоков 3D и вычислений"),
+            ("gpu-media-activity", "Загрузка мультимедийных блоков"),
+        ];
+        for ((now, old), (key, label)) in self.counters.iter().zip(previous.counters).zip(channels)
+        {
+            if let (Some(now), Some(old)) = (now, old) {
+                d.sensor(
+                    key,
+                    label,
+                    Unit::Percent,
+                    (now - old) / dt * 100.,
+                    "Intel IGCL",
+                );
+            }
+        }
+    }
 }
 impl Igcl {
     pub(super) fn open() -> Option<Self> {
@@ -213,7 +296,14 @@ impl Igcl {
             let properties = *lib.get(b"ctlGetDeviceProperties").ok()?;
             let v2 = lib.get(b"ctlPowerTelemetryGetV2").ok().map(|s| *s);
             let v1 = lib.get(b"ctlPowerTelemetryGet").ok().map(|s| *s);
-            if v2.is_none() && v1.is_none() {
+            if v2.is_none()
+                && v1.is_none()
+                && lib
+                    .get::<unsafe extern "C" fn(Handle, *mut PciProperties) -> u32>(
+                        b"ctlPciGetProperties",
+                    )
+                    .is_err()
+            {
                 return None;
             }
             let mut args = InitArgs {
@@ -234,15 +324,55 @@ impl Igcl {
                 properties,
                 v1,
                 v2,
+                previous: BTreeMap::new(),
             })
         }
     }
-    pub(super) fn sample(&self, r: &mut Resource) {
+    pub(super) fn sample(&mut self, r: &mut Resource) {
         let Some(luid) = gpu_luid(&r.key) else { return };
+        self.previous
+            .retain(|_, old| old.at.elapsed() <= MAX_INTERVAL);
+        let previous = self.previous.remove(&luid);
         let Some(h) = device(self.api, self.devices, self.properties, luid) else {
             return;
         };
-        sample_sources(h, self.v2, self.v1, &mut r.diagnostics);
+        if let Some(current) = sample_sources(h, self.v2, self.v1, &mut r.diagnostics) {
+            if let Some(old) = previous {
+                current.publish_since(&old, &mut r.diagnostics);
+            }
+            self.previous.insert(luid, current);
+        }
+    }
+    pub(super) fn profile(&self, luid: u64, out: &mut Vec<crate::performance::diagnostics::Fact>) {
+        let Some(h) = device(self.api, self.devices, self.properties, luid) else {
+            return;
+        };
+        type Read = unsafe extern "C" fn(Handle, *mut PciProperties) -> u32;
+        const _: () =
+            assert!(size_of::<PciProperties>() == 64 && offset_of!(PciProperties, supported) == 56);
+        let mut p = PciProperties {
+            size: size_of::<PciProperties>() as u32,
+            address: [24, 0, 0, 0, 0, 0],
+            speed_size: 24,
+            ..Default::default()
+        };
+        if let Ok(get) = unsafe { self._lib.get::<Read>(b"ctlPciGetProperties") }
+            && unsafe { get(h, &mut p) } == 0
+        {
+            let state = match (p.supported, p.enabled) {
+                (1, 1) => "Включён",
+                (1, 0) => "Выключен",
+                (0, 0) => "Не поддерживается",
+                _ => return,
+            };
+            crate::performance::diagnostics::fact(
+                out,
+                "Интерфейсы",
+                "Resizable BAR",
+                state,
+                "Intel IGCL",
+            );
+        }
     }
 }
 fn device(api: Handle, enumerate: Enum, properties: Props, luid: u64) -> Option<Handle> {
@@ -277,18 +407,25 @@ fn device(api: Handle, enumerate: Enum, properties: Props, luid: u64) -> Option<
     found
 }
 const UNSUPPORTED_VERSION: u32 = 0x40000009;
-fn sample_sources(h: Handle, v2: Option<Get<0>>, v1: Option<Get<5>>, d: &mut Diagnostics) {
+fn sample_sources(
+    h: Handle,
+    v2: Option<Get<0>>,
+    v1: Option<Get<5>>,
+    d: &mut Diagnostics,
+) -> Option<Activity> {
     if let Some(read) = v2 {
         match sample(h, read, d) {
             Err(UNSUPPORTED_VERSION | 0x4000000a | 0x4000000f | 0x40000015) => (),
-            _ => return, // success or unavailable/lost/denied: no stale or partial fallback
+            result => return result.ok().flatten(),
         }
     }
-    if let Some(read) = v1 {
-        let _ = sample(h, read, d);
-    }
+    sample(h, v1?, d).ok().flatten()
 }
-fn sample<const F: usize>(h: Handle, read: Get<F>, d: &mut Diagnostics) -> Result<(), u32> {
+fn sample<const F: usize>(
+    h: Handle,
+    read: Get<F>,
+    d: &mut Diagnostics,
+) -> Result<Option<Activity>, u32> {
     for version in [1, 0] {
         let mut t: Telemetry<F> = unsafe { zeroed() };
         t.size = size_of::<Telemetry<F>>() as u32;
@@ -296,7 +433,13 @@ fn sample<const F: usize>(h: Handle, read: Get<F>, d: &mut Diagnostics) -> Resul
         match unsafe { read(h, &mut t) } {
             0 => {
                 t.publish(d);
-                return Ok(());
+                return Ok(t.timestamp.seconds().map(|timestamp| Activity {
+                    device: h as usize,
+                    layout: (F, version),
+                    at: Instant::now(),
+                    timestamp,
+                    counters: t.activity.map(Item::seconds),
+                }));
             }
             UNSUPPORTED_VERSION if version > 0 => continue,
             rc => return Err(rc),

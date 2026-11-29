@@ -15,6 +15,7 @@ namespace TM.Hardware {
         internal readonly long Stamp=Collector.Now;
         internal readonly List<Dump> Spd=new List<Dump>();
         internal readonly List<Channel> Firmware=new List<Channel>();
+        internal readonly List<DimmVoltage> Power=new List<DimmVoltage>();
     }
     internal sealed class Collector : IDisposable {
         readonly bool privileged,graphics;
@@ -59,20 +60,32 @@ namespace TM.Hardware {
             var s=text.Substring(prefix.Length,text.Length-prefix.Length-suffix.Length);int n;
             return int.TryParse(s,NumberStyles.None,CultureInfo.InvariantCulture,out n)&&n>=0&&n<=255?n.ToString(CultureInfo.InvariantCulture):null;
         }
-        static void Cpu(Frame f,IHardware h,ISensor s,bool powerReady) {
-            var path=h.Identifier.ToString().Split('/');int socket;
-            if(!int.TryParse(path.Last(),out socket)||socket<0||socket>63||!s.Value.HasValue||s.Value.Value<=0) return;
-            string n=s.Name,k=null,u=null;
-            if(s.SensorType==SensorType.Power && powerReady && (n=="Package" || n=="CPU Package")) {k="power";u="W";}
-            if(s.SensorType==SensorType.Temperature) {
+        internal static void Cpu(Frame f,int socket,bool intel,SensorType type,string n,double? value,bool powerReady) {
+            if(socket<0 || socket>63 || !value.HasValue || value.Value<0) return;
+            string k=null,u=null;
+            if(type==SensorType.Power && powerReady) {
+                u="W";
+                if(n=="Package" || n=="CPU Package") k="power";
+                else if(intel && n=="CPU Cores") k="cores-power";
+                else if(intel && n=="CPU Memory") k="dram-power";
+                if(!intel && value.Value==0) return;
+            }
+            if(type==SensorType.Temperature && value.Value>0) {
                 u="C";
                 if(n=="Core (Tctl/Tdie)" || n=="CPU Package") k="temp";
                 else if(n=="Core (Tdie)") k="tdie";
                 else if(n=="Core (Tctl)") k="tctl";
                 else if(Digits(n,"CCD"," (Tdie)")!=null) k="ccd-"+Digits(n,"CCD"," (Tdie)");
                 else if(Digits(n,"CPU Core #","")!=null) k="core-"+Digits(n,"CPU Core #","");
+                else if(n=="CPU Core") k="core-1";
+                else if(intel && n=="Core Max") k="core-max";
+                else if(intel) {
+                    string p=Digits(n,"P-Core #",""), e=Digits(n,"E-Core #","");
+                    if(p!=null && p!="0") k="p-core-"+p;
+                    else if(e!=null && e!="0") k="e-core-"+e;
+                }
             }
-            if(k!=null) Add(f,"cpu",socket.ToString(CultureInfo.InvariantCulture),"",k,u,s.Value.Value);
+            if(k!=null) Add(f,"cpu",socket.ToString(CultureInfo.InvariantCulture),"",k,u,value.Value);
         }
         internal static void Gpu(Frame f,HardwareType vendor,string id,string model,SensorType type,string n,double? value) {
             if(!value.HasValue || value.Value<0 || (value.Value==0 && type!=SensorType.Fan)) return;
@@ -119,27 +132,42 @@ namespace TM.Hardware {
         internal Frame Read() {
             try { Open(); } catch { }
             var frame=new Frame{mode=computer==null?"unavailable":mode,memory="unavailable",nvidia="unavailable"};
-            if(privileged && mode=="driver") nvidia.Read(frame,true);
             var t=DateTime.UtcNow;
+            // Keep live controller readings ahead of optional GPU detail within the wire budget.
+            if(privileged && mode=="driver"){
+                if(computer!=null){
+                    frame.memory_sample_ms=Now;
+                    var cpus=computer.Hardware.OfType<GenericCpu>().Take(2).ToArray();
+                    if(cpus.Length==1)trained.Read(frame,cpus[0].CpuId.SelectMany(x=>x).FirstOrDefault());
+                    if(inventory!=null && inventory.Status==TaskStatus.RanToCompletion && (t-inventoryAt).TotalMinutes<5)
+                        foreach(var pmic in inventory.Result.Power)pmic.Read(frame);
+                }
+                nvidia.Read(frame,true);
+            }
             if(computer!=null){
                 var hardware=computer.Hardware;
                 foreach(var h in hardware){
                     if(h.HardwareType!=HardwareType.Cpu && !(h is GenericGpu)) continue;
                     try{
-                        var gpu=h as GenericGpu;
+                         var gpu=h as GenericGpu;
+                         var path=h.Identifier.ToString();
+                         bool intel=path.StartsWith("/intelcpu/",StringComparison.Ordinal);
+                         int socket=-1;
+                         if(gpu==null && !int.TryParse(path.Split('/').Last(),out socket)) continue;
                         // LHM can leave Value unchanged if a driver call fails. In our private
                         // Computer, Max is repopulated only by a fresh finite sensor assignment.
-                        if(gpu!=null) foreach(var previous in h.Sensors) previous.ResetMax();
+                         if(gpu!=null || intel) foreach(var previous in h.Sensors) previous.ResetMax();
                         h.Update();
                         var device=gpu==null?null:gpu.DeviceId;
                         foreach(var s in h.Sensors) {
-                            if(h.HardwareType==HardwareType.Cpu) Cpu(frame,h,s,(t-lastSample).TotalSeconds<=8);
+                             if(h.HardwareType==HardwareType.Cpu) {
+                                 if(!intel || s.Max.HasValue)
+                                     Cpu(frame,socket,intel,s.SensorType,s.Name,s.Value,(t-lastSample).TotalSeconds<=8);
+                             }
                             else if(s.Max.HasValue) Gpu(frame,h.HardwareType,device,h.Name,s.SensorType,s.Name,s.Value);
                         }
                     } catch { /* Some adapters disappear while the computer is running. */ }
                 }
-                var cpus=hardware.OfType<GenericCpu>().Take(2).ToArray();
-                if(mode=="driver"&&cpus.Length==1){var id=cpus[0].CpuId.SelectMany(x=>x).FirstOrDefault();trained.Read(frame,id);}
             }
             lastSample=t;
             if(privileged && (inventory==null || (inventory.IsCompleted && (t-inventoryAt).TotalMinutes>=5))) {

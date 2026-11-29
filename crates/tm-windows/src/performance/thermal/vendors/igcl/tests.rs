@@ -13,6 +13,10 @@ fn telemetry_versions_keep_typed_rails_and_temperatures_separate() {
     fn frame<const N: usize>(d: &mut Diagnostics) {
         let mut t: Telemetry<N> = unsafe { zeroed() };
         t.version = 1;
+        t.core_clock = double(0, 1275.);
+        t.mem_clock = double(2, 16000.); // MT/s is not MHz
+        t.fans[1] = double(9, 0.);
+        t.fans[3] = double(11, 40.); // PWM percent is not RPM
         t.core_v = Item {
             supported: 1,
             units: 13,
@@ -47,7 +51,10 @@ fn telemetry_versions_keep_typed_rails_and_temperatures_separate() {
     let mut b = Diagnostics::default();
     frame::<5>(&mut b);
     for d in [a, b] {
-        assert_eq!(d.sensors.len(), 6);
+        assert_eq!(d.sensors.len(), 8);
+        assert_eq!(d.get("gpu-clock").unwrap().series.value, Some(1275.));
+        assert_eq!(d.get("gpu-fan-2").unwrap().series.value, Some(0.));
+        assert!(d.get("gpu-mem-clock").is_none());
         assert_eq!(d.get("gpu-core-v").unwrap().series.value, Some(0.975));
         assert_eq!(d.get("gpu-hotspot").unwrap().series.value, Some(68.5));
         assert_eq!(d.get("gpu-vram-temp").unwrap().series.value, Some(62.25));
@@ -61,6 +68,44 @@ fn telemetry_versions_keep_typed_rails_and_temperatures_separate() {
             Some(12.12)
         );
     }
+}
+#[test]
+fn driver_utilization_needs_two_compatible_samples_and_valid_deltas_per_engine() {
+    unsafe extern "C" fn counters(h: Handle, t: *mut Telemetry<0>) -> u32 {
+        let (stamp, counters) = unsafe { *h.cast::<(f64, [f64; 3])>() };
+        let t = unsafe { &mut *t };
+        t.timestamp = double(7, stamp);
+        t.activity = counters.map(|s| double(7, s));
+        t.mem_clock = double(0, 1200.);
+        0
+    }
+    let mut input = (10., [3., 2., 1.]);
+    let handle = (&raw mut input).cast();
+    let mut d = Diagnostics::default();
+    let before = sample_sources(handle, Some(counters), None, &mut d).unwrap();
+    assert!(d.get("gpu-activity").is_none());
+    assert_eq!(d.get("gpu-mem-clock").unwrap().series.value, Some(1200.));
+    input = (12., [4.5, 1., 1.]);
+    let mut next = sample_sources((&raw mut input).cast(), Some(counters), None, &mut d).unwrap();
+    next.publish_since(&before, &mut d);
+    assert_eq!(d.get("gpu-activity").unwrap().series.value, Some(75.));
+    assert_eq!(d.get("gpu-media-activity").unwrap().series.value, Some(0.));
+    assert!(d.get("gpu-render-activity").is_none());
+
+    d.sensors.clear();
+    next.timestamp = before.timestamp;
+    next.publish_since(&before, &mut d);
+    next.timestamp += 1.;
+    next.layout.0 = 5;
+    next.publish_since(&before, &mut d);
+    next.layout = before.layout;
+    next.device = 0;
+    next.publish_since(&before, &mut d);
+    next.device = before.device;
+    next.at += Duration::from_secs(11);
+    next.publish_since(&before, &mut d);
+    assert!(d.sensors.is_empty());
+    assert!(double(6, 1.5).seconds().is_none());
 }
 #[test]
 fn physical_device_selection_uses_luid_vendor_and_class_not_array_order() {

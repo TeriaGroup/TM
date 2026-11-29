@@ -1,11 +1,13 @@
 //! Process counters and identities used by the three process-oriented views.
 pub mod activity;
 pub mod affinity;
+pub mod cpu_load;
 mod disks;
 pub mod extra;
+pub mod gpu_preference;
 mod metadata;
 mod system;
-pub(crate) use metadata::version;
+pub(crate) use metadata::{version, version_fields};
 mod network;
 pub mod virtualization;
 mod waits;
@@ -89,6 +91,9 @@ pub(crate) fn entries() -> io::Result<Vec<PROCESSENTRY32W>> {
 }
 
 pub(crate) fn path(handle: &OwnedHandle) -> Option<String> {
+    Some(String::from_utf16_lossy(&path_wide(handle)?))
+}
+fn path_wide(handle: &OwnedHandle) -> Option<Vec<u16>> {
     let mut buf = vec![0u16; 512];
     loop {
         let mut len = buf.len() as u32;
@@ -96,7 +101,8 @@ pub(crate) fn path(handle: &OwnedHandle) -> Option<String> {
             QueryFullProcessImageNameW(handle.as_raw_handle(), 0, buf.as_mut_ptr(), &mut len)
         } != 0
         {
-            return Some(String::from_utf16_lossy(&buf[..len as usize]));
+            buf.truncate(len as usize);
+            return Some(buf);
         }
         if io::Error::last_os_error().raw_os_error() != Some(ERROR_INSUFFICIENT_BUFFER as i32)
             || buf.len() >= 32768

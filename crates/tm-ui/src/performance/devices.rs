@@ -167,6 +167,13 @@ fn summary(r: &Resource) -> (String, Option<String>) {
     });
     let usage = || temp.map_or_else(|| value.clone(), |t| format!("{value} · {t}"));
     match r.kind {
+        Kind::Battery => {
+            let state = detail(r, "Предупреждение").or_else(|| detail(r, "Состояние"));
+            (
+                state.map_or(value.clone(), |s| format!("{value} · {s}")),
+                metric(r, "power"),
+            )
+        }
         Kind::Cpu => (
             detail(r, "Частота").map_or_else(|| value.clone(), |freq| format!("{value} · {freq}")),
             [temp.map(str::to_owned), watts.clone()]

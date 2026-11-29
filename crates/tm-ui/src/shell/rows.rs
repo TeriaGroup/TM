@@ -629,6 +629,7 @@ struct CachedListing {
 pub(super) struct Listing {
     pub source: Vec<usize>,
     pub families: HashMap<usize, Usage>,
+    pub family_keys: HashMap<usize, Vec<ProcessKey>>,
     positions: HashMap<ProcessKey, usize>,
     pub entries: Vec<Entry>,
     pub matched: usize,
@@ -646,6 +647,7 @@ impl Listing {
         }
         Self {
             families: HashMap::new(),
+            family_keys: HashMap::new(),
             entries,
             matched: source.len(),
             source,
@@ -757,6 +759,7 @@ pub(super) struct TableState {
     cache: Option<CachedListing>,
     pub scroll_selected: bool,
     pub inspector: Option<(ProcessKey, bool)>,
+    pub cpu_view: super::resources::CpuView,
 }
 
 impl TableState {
@@ -808,6 +811,7 @@ impl TableState {
             cache: None,
             scroll_selected: false,
             inspector: None,
+            cpu_view: Default::default(),
         }
     }
 
@@ -1247,12 +1251,17 @@ impl TableState {
                 }
             }
         }
-        let aggregates = families
-            .into_iter()
-            .map(|f| (indices[f.root], f.usage))
-            .collect();
         let mut listing = Listing::new(records, entries, indices, total);
-        listing.families = aggregates;
+        for f in families {
+            let root = listing.source[f.root];
+            let mut keys: Vec<_> = std::iter::once(f.root)
+                .chain(f.children)
+                .map(|i| records[listing.source[i]].key)
+                .collect();
+            keys.sort_unstable_by_key(|k| (k.pid, k.created_at));
+            listing.family_keys.insert(root, keys);
+            listing.families.insert(root, f.usage);
+        }
         listing
     }
 }

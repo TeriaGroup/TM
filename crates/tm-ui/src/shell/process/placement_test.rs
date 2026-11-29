@@ -2,7 +2,7 @@ use super::*;
 use eframe::egui::accesskit::{Action as UiAction, ActionRequest};
 
 #[test]
-fn both_process_views_route_affinity_and_threads_to_one_identified_process() {
+fn both_process_views_route_placement_actions_to_one_identified_process() {
     let r = super::super::rows::tests::record(21457, 123, 0);
     let ctx = Context::default();
     ctx.enable_accesskit();
@@ -23,8 +23,11 @@ fn both_process_views_route_affinity_and_threads_to_one_identified_process() {
         (actions, out.platform_output.accesskit_update.unwrap().nodes)
     };
     for details in [false, true] {
-        for (label, threads) in [("Привязка к ядрам…", false), ("Потоки процесса…", true)]
-        {
+        for label in [
+            "Привязка к ядрам…",
+            "Потоки процесса…",
+            "Предпочитаемый GPU…",
+        ] {
             let (_, nodes) = draw(&r, details, 1, vec![]);
             let (id, n) = nodes
                 .iter()
@@ -42,8 +45,9 @@ fn both_process_views_route_affinity_and_threads_to_one_identified_process() {
                 })],
             );
             assert!(match actions.as_slice() {
-                [Action::Threads(p)] => threads && *p == r.key,
-                [Action::Affinity(p)] => !threads && *p == r.key,
+                [Action::Threads(p)] => label == "Потоки процесса…" && *p == r.key,
+                [Action::Affinity(p)] => label == "Привязка к ядрам…" && *p == r.key,
+                [Action::GpuPreference(p)] => label == "Предпочитаемый GPU…" && *p == r.key,
                 _ => false,
             });
         }
@@ -52,7 +56,11 @@ fn both_process_views_route_affinity_and_threads_to_one_identified_process() {
     observed.observed_only = true;
     for (row, count) in [(&r, 3), (&observed, 1)] {
         let (_, nodes) = draw(row, false, count, vec![]);
-        for label in ["Привязка к ядрам…", "Потоки процесса…"] {
+        for label in [
+            "Привязка к ядрам…",
+            "Потоки процесса…",
+            "Предпочитаемый GPU…",
+        ] {
             assert!(
                 nodes
                     .iter()

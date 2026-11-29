@@ -6,6 +6,7 @@
 STRINGTABLE
 BEGIN
     201 "Диспетчер задач TM"
+    202 "Диспетчер задач"
 END
 
 1 VERSIONINFO

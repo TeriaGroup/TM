@@ -11,6 +11,8 @@ pub enum Destination {
     Modules,
     Paging,
     Smart,
+    Profile,
+    MemoryTest,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Command {
@@ -158,6 +160,17 @@ impl Shell {
                     "",
                 ))
             };
+            if matches!(r.kind, Kind::Cpu | Kind::Gpu) {
+                add(
+                    Destination::Profile,
+                    format!("Характеристики: {label}"),
+                    if r.kind == Kind::Cpu {
+                        "cpu-z cpuz cpuid кэш плата bios процессор инструкции"
+                    } else {
+                        "gpu-z gpuz vram vbios pcie видеокарта шина"
+                    },
+                );
+            }
             match r.kind {
                 Kind::Cpu => add(
                     Destination::Sensors,
@@ -170,6 +183,11 @@ impl Shell {
                     "gpu видеокарта температура hotspot напряжение vcore вентилятор",
                 ),
                 Kind::Memory => {
+                    add(
+                        Destination::MemoryTest,
+                        "Проверить скорость памяти".into(),
+                        "тест памяти озу ram задержка бенчмарк пропускная способность",
+                    );
                     add(
                         Destination::Modules,
                         "Модули и слоты памяти".into(),

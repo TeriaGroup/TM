@@ -12,17 +12,23 @@
   <String Id="HelpText" Value="/install — установить (по умолчанию); /repair — исправить; /uninstall — удалить TM.&#xA;/layout [папка] — сохранить локальную копию установщика.&#xA;/passive — показывать только ход работы; /quiet — без интерфейса.&#xA;/norestart — не перезагружать компьютер.&#xA;/log файл — записать журнал в указанный файл."/>
   <String Id="HelpCloseButton" Value="&amp;Закрыть"/>
 
-  <String Id="InstallAcceptCheckbox" Value="Я &amp;понимаю риск"/>
-  <String Id="InstallOptionsButton" Value="П&amp;араметры"/>
+  <String Id="InstallAcceptCheckbox" Value="Я &amp;принимаю условия установки драйвера и службы мониторинга"/>
+  <String Id="InstallOptionsButton" Value="&amp;Режим запуска…"/>
   <String Id="InstallInstallButton" Value="&amp;Установить"/>
   <String Id="InstallCancelButton" Value="&amp;Отмена"/>
-  <UI Control="EulaAcceptCheckbox" X="11" Width="300"/>
-  <UI Control="InstallButton" Width="105"/>
 
-  <String Id="OptionsHeader" Value="Параметры установки"/>
-  <String Id="OptionsLocationLabel" Value="Папка установки:"/>
-  <String Id="OptionsBrowseButton" Value="&amp;Обзор"/>
-  <String Id="OptionsOkButton" Value="О&amp;К"/>
+  <String Id="OptionsHeader" Value="Режим запуска"/>
+  <String Id="SystemChoice" Value="Сделать TM &amp;системным диспетчером задач для всех пользователей"/>
+  <String Id="SystemOccupied" Value="Системный запуск уже настроен другой программой. TM сохранит эту настройку."/>
+  <String Id="SystemApplied" Value="Системный диспетчер задач для всех пользователей: TM."/>
+  <String Id="SystemExplanation" Value="Системная замена охватывает панель задач, Ctrl+Shift+Esc и пункт «Диспетчер задач» на экране Ctrl+Alt+Del. Чтобы вернуть Windows, снимите отметку и нажмите «Применить и исправить» или удалите TM. Если уже настроена другая замена, выбор недоступен."/>
+  <String Id="StartMenuChoice" Value="Открывать &amp;TM из ярлыка «Диспетчер задач» в моём меню «Пуск»"/>
+  <String Id="StartMenuExplanation" Value="Личный ярлык действует только в вашем меню «Пуск». Он не нужен для системной замены."/>
+  <String Id="StartMenuRecovery" Value="Для изменения личного ярлыка нажмите «Применить к Пуску» на последнем экране. Для возврата удалите «TM — личный ярлык диспетчера задач»."/>
+  <String Id="StartMenuOccupied" Value="В личном меню уже есть свой ярлык «Диспетчер задач». Установщик не будет его перезаписывать."/>
+  <String Id="StartMenuNative" Value="Отдельный ярлык в личном меню «Пуск»: не добавлять"/>
+  <String Id="StartMenuTM" Value="Отдельный ярлык в личном меню «Пуск»: открывать TM"/>
+  <String Id="OptionsOkButton" Value="Сохра&amp;нить выбор"/>
   <String Id="OptionsCancelButton" Value="&amp;Отмена"/>
 
   <String Id="ProgressHeader" Value="Ход установки"/>
@@ -30,10 +36,9 @@
   <String Id="OverallProgressPackageText" Value="Подготовка…"/>
   <String Id="ProgressCancelButton" Value="&amp;Отмена"/>
   <String Id="ModifyHeader" Value="Обслуживание TM"/>
-  <String Id="ModifyRepairButton" Value="&amp;Исправить"/>
+  <String Id="ModifyRepairButton" Value="&amp;Применить и исправить"/>
   <String Id="ModifyUninstallButton" Value="&amp;Удалить"/>
   <String Id="ModifyCancelButton" Value="&amp;Отмена"/>
-  <UI Control="RepairButton" Width="100"/>
 
   <String Id="SuccessHeader" Value="Готово"/>
   <String Id="SuccessCacheHeader" Value="Компоненты сохранены"/>
@@ -43,7 +48,9 @@
   <String Id="SuccessRepairHeader" Value="Установка TM исправлена"/>
   <String Id="SuccessUninstallHeader" Value="TM удалён"/>
   <String Id="SuccessUnsafeUninstallHeader" Value="TM удалён"/>
-  <String Id="SuccessLaunchButton" Value="&amp;Открыть TM"/>
+  <String Id="SuccessLaunchButton" Value="Применить к Пуску"/>
+  <String Id="FinishMenuSelection" Value="Основная программа готова. Нажмите «Применить к Пуску», чтобы сохранить выбранный режим в вашем профиле. Если просто закрыть окно, личный ярлык не изменится."/>
+  <String Id="RestartMenuSelection" Value="Личный ярлык пока не изменён. После перезагрузки снова откройте установщик, выберите режим запуска и примените его на последнем экране."/>
   <String Id="SuccessRestartText" Value="Перезагрузите компьютер, чтобы завершить установку."/>
   <String Id="SuccessUninstallRestartText" Value="Перезагрузите компьютер, чтобы завершить удаление."/>
   <String Id="SuccessRestartButton" Value="&amp;Перезагрузить"/>

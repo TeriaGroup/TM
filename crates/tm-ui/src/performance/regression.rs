@@ -21,6 +21,47 @@ fn resource(key: &str, kind: Kind) -> Resource {
     }
 }
 #[test]
+fn battery_search_history_and_copy_keep_charge_power_and_voltage_separate() {
+    let mut pack = resource("battery-a", Kind::Battery);
+    pack.title = "Батарея 1".into();
+    pack.series = [
+        ("charge", "Уровень заряда", Unit::Percent, Some(60.)),
+        ("power", "Мощность батареи", Unit::Watts, Some(-9.5)),
+        ("voltage", "Напряжение", Unit::Volts, None),
+    ]
+    .map(|(key, label, unit, value)| Series {
+        key: key.into(),
+        label: label.into(),
+        unit,
+        value,
+        limit: None,
+    })
+    .into();
+    pack.details
+        .push(("Состояние".into(), "Разряжается".into()));
+    let cpu = resource("cpu", Kind::Cpu);
+    let mut p = Performance::default();
+    let at = Instant::now();
+    p.ingest(sample(at, vec![cpu.clone(), pack.clone()]));
+    let mut query = "аккумулятор".into();
+    ui_frame(&Context::default(), 820., |ui| {
+        p.show_filtered(ui, &mut query)
+    });
+    assert_eq!(p.selected, pack.key);
+    let report = copy_resource(&pack);
+    assert!(report.contains("Мощность батареи\t-9,5 Вт") && report.contains("Напряжение\t—"));
+    pack.series[1].value = None;
+    p.ingest(sample(
+        at + Duration::from_secs(1),
+        vec![cpu.clone(), pack.clone()],
+    ));
+    assert_eq!(battery_plots(&pack, &p.history, false).len(), 2);
+    assert_eq!(battery_plots(&pack, &p.history, true)[0].key, "charge");
+    assert_eq!(p.history[&pack.key]["power"].back().unwrap().1, None);
+    p.ingest(sample(at + Duration::from_secs(2), vec![cpu]));
+    assert!(!p.history.contains_key(&pack.key));
+}
+#[test]
 fn device_filter_restores_selection_and_shortcuts_resolve_the_exact_live_device() {
     use crate::shell::Destination;
     let ctx = Context::default();
@@ -81,6 +122,62 @@ fn invalid_saved_graph_period_cannot_remove_the_time_axis() {
     let prefs = p.preferences();
     assert_eq!(prefs.seconds, 60);
     assert!(!prefs.grid && !prefs.mini_graphs && prefs.summary);
+}
+#[test]
+fn profile_and_memory_test_commands_resolve_the_selected_snapshot() {
+    use crate::shell::Destination;
+    use tm_windows::performance::diagnostics::Fact;
+    let mut a = resource("gpu-a", Kind::Gpu);
+    std::sync::Arc::make_mut(&mut a.diagnostics.profile).push(Fact {
+        group: "Адаптер",
+        label: "ID PCI (VEN:DEV)".into(),
+        value: "1002:1111".into(),
+        source: "DXGI",
+    });
+    let mut b = resource("gpu-b", Kind::Gpu);
+    std::sync::Arc::make_mut(&mut b.diagnostics.profile).push(Fact {
+        group: "Адаптер",
+        label: "ID PCI (VEN:DEV)".into(),
+        value: "10DE:2222".into(),
+        source: "DXGI",
+    });
+    let mut p = Performance::default();
+    p.ingest(sample(
+        Instant::now(),
+        vec![a, b, resource("ram", Kind::Memory)],
+    ));
+    for (key, expected, other) in [
+        ("gpu-a", "1002:1111", "10DE:2222"),
+        ("gpu-b", "10DE:2222", "1002:1111"),
+    ] {
+        assert!(p.open_device(key, Destination::Profile));
+        assert_eq!(p.lab.selected(Kind::Gpu), lab::Tab::Profile);
+        let selected = p
+            .latest
+            .as_ref()
+            .unwrap()
+            .resources
+            .iter()
+            .find(|r| r.key == p.selected)
+            .unwrap();
+        let report = profile::report(selected);
+        assert!(report.contains(expected) && report.contains("DXGI") && !report.contains(other));
+        for label in [
+            "Resizable BAR",
+            "OpenCL",
+            "DirectML",
+            "UEFI (VBIOS)",
+            "Транзисторы",
+        ] {
+            assert_eq!(
+                report.matches(&format!("{label}\tНе определено\t")).count(),
+                1
+            );
+        }
+    }
+    assert!(!p.open_device("gpu-b", Destination::MemoryTest));
+    assert!(p.open_device("ram", Destination::MemoryTest));
+    assert_eq!(p.paging.tab, paging::Tab::Test);
 }
 #[test]
 fn sensor_unit_filter_limits_the_graph_and_rows_without_hiding_the_device() {

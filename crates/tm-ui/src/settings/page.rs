@@ -16,6 +16,7 @@ enum Key {
     Reset,
     Confirm,
     Hwinfo,
+    ProductUpdates,
 }
 struct Pref(Key, &'static str, &'static str, &'static str);
 const GROUPS: &[(&str, &[Pref])] = &[
@@ -109,6 +110,15 @@ const GROUPS: &[(&str, &[Pref])] = &[
             "энергия eco запросить подтверждение",
         )],
     ),
+    (
+        "Обновления TM",
+        &[Pref(
+            Key::ProductUpdates,
+            "Обновление приложения с GitHub",
+            "",
+            "версия релизы репозиторий токен автообновление при выходе",
+        )],
+    ),
 ];
 fn matches(q: &str, group: &str, p: &Pref) -> bool {
     if q.is_empty() {
@@ -151,7 +161,12 @@ fn setting(ui: &mut Ui, p: &Pref, space: f32, control: impl FnOnce(&mut Ui, egui
         });
 }
 impl Settings {
-    pub fn show_filtered(&mut self, ui: &mut Ui, query: &mut String) -> bool {
+    pub fn show_filtered(
+        &mut self,
+        ui: &mut Ui,
+        query: &mut String,
+        updates: &mut crate::updates::Updates,
+    ) -> bool {
         let mut elevate = false;
         let q = query.trim().to_lowercase().replace('ё', "е");
         let elevated = crate::instance::elevated();
@@ -184,6 +199,7 @@ impl Settings {
                                     ui.separator();
                                 }
                                 ui.push_id(p.1, |ui| match p.0 {
+                                    Key::ProductUpdates => updates.controls(ui, self),
                                     Key::Top
                                     | Key::Switch
                                     | Key::Tray

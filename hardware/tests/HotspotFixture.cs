@@ -1,9 +1,25 @@
 // Test process only. Same publisher and decoding as the service; an in-memory thermometer, no driver.
 using System;
 using System.Threading;
+using System.Diagnostics;
+using System.Text;
+using System.Runtime.InteropServices;
 
 namespace TM.Hardware {
     internal static class HotspotFixture {
+        [DllImport("kernel32.dll")] static extern uint GetActiveProcessorCount(ushort group);
+        static ArraySegment<byte> CpuFrame() {
+            using(var process=Process.GetCurrentProcess()) {
+                long end=DateTime.UtcNow.ToFileTimeUtc();
+                var lanes=new string[GetActiveProcessorCount(ushort.MaxValue)];
+                for(int i=0;i<lanes.Length;i++)lanes[i]="{}";
+                lanes[0]="{\""+process.Id+"\":3750000}";
+                string data="{\"stamp\":"+end+",\"sample\":{\"Ok\":{\"start\":"+(end-10000000)+",\"end\":"+end+
+                    ",\"processes\":{\""+process.Id+"\":"+process.StartTime.ToUniversalTime().ToFileTimeUtc()+
+                    "},\"cpus\":["+String.Join(",",lanes)+"]}}}";
+                return new ArraySegment<byte>(Encoding.UTF8.GetBytes(data));
+            }
+        }
         sealed class Thermometer : IDieReader {
             internal bool previous;
             public ThermalRead Die(NvidiaThermals.Board b){
@@ -19,6 +35,10 @@ namespace TM.Hardware {
             using(var reader=new Thermometer()) {
                 var input=new Thread(delegate(){Console.ReadLine();stop.Set();});
                 input.IsBackground=true;input.Start();
+                if(args[1]=="cpu") {
+                    SensorEndpoint.RunBytes(args[0],false,stop,()=>true,1024*1024,CpuFrame);
+                    return 0;
+                }
                 SensorEndpoint.Run(args[0],false,stop,()=>true,()=>{
                     ++polls;
                     if(args[1]=="stall")Thread.Sleep(900);

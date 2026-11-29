@@ -117,7 +117,7 @@ fn settings_search_exposes_one_named_switch_to_accessibility_and_space_toggles_i
         ctx.begin_pass(geometry_input(1., events));
         s.show(&ctx, &[], 1, Totals::default(), |page, ui, q| {
             if page == Page::Settings {
-                prefs.show_filtered(ui, q);
+                prefs.show_filtered(ui, q, &mut crate::updates::Updates::default());
             }
         });
         ctx.end_pass()

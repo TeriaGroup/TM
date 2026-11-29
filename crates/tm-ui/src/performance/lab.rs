@@ -5,12 +5,19 @@ use tm_windows::performance::{
     Kind, Resource, Unit,
     diagnostics::{DiskTemperatures, Smart},
 };
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(super) enum Tab {
+    #[default]
+    Overview,
+    Sensors,
+    Profile,
+}
 #[derive(Default)]
 pub(super) struct Views {
     pub(super) hotspot: super::hotspot::Tool,
-    cpu: bool,
-    gpu: bool,
-    disk: bool,
+    cpu: Tab,
+    gpu: Tab,
+    disk: Tab,
     curves: HashMap<String, String>,
     filters: HashMap<String, (String, Option<Unit>)>,
 }
@@ -35,7 +42,7 @@ fn window_stats(history: &History, at: Instant, seconds: u32) -> Option<(usize, 
     (n > 0).then_some((n, [min, mean, max]))
 }
 impl Views {
-    pub fn set_tab(&mut self, kind: Kind, advanced: bool) {
+    pub fn set_tab(&mut self, kind: Kind, advanced: Tab) {
         match kind {
             Kind::Cpu => self.cpu = advanced,
             Kind::Gpu => self.gpu = advanced,
@@ -43,16 +50,27 @@ impl Views {
             _ => (),
         }
     }
-    pub fn tabs(&mut self, ui: &mut Ui, kind: Kind) -> bool {
+    pub fn selected(&self, kind: Kind) -> Tab {
+        match kind {
+            Kind::Cpu => self.cpu,
+            Kind::Gpu => self.gpu,
+            Kind::Disk => self.disk,
+            _ => Tab::Overview,
+        }
+    }
+    pub fn tabs(&mut self, ui: &mut Ui, kind: Kind) -> Tab {
         let (value, tab) = match kind {
             Kind::Cpu => (&mut self.cpu, "Датчики"),
             Kind::Gpu => (&mut self.gpu, "Датчики"),
             Kind::Disk => (&mut self.disk, "SMART"),
-            _ => return false,
+            _ => return Tab::Overview,
         };
         ui.horizontal_wrapped(|ui| {
-            tm_fluent::tab(ui, value, false, "Обзор");
-            tm_fluent::tab(ui, value, true, tab);
+            tm_fluent::tab(ui, value, Tab::Overview, "Обзор");
+            if matches!(kind, Kind::Cpu | Kind::Gpu) {
+                tm_fluent::tab(ui, value, Tab::Profile, "Характеристики");
+            }
+            tm_fluent::tab(ui, value, Tab::Sensors, tab);
         });
         ui.separator();
         *value

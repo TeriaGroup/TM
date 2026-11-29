@@ -198,6 +198,13 @@ fn context(
     }
     if menu_item(
         ui,
+        "Предпочитаемый GPU…",
+        identified && !r.observed_only && key.pid > 4 && count == 1,
+    ) {
+        actions.push(Action::GpuPreference(key));
+    }
+    if menu_item(
+        ui,
         "Потоки процесса…",
         identified && !r.observed_only && count == 1 && key.pid != 0,
     ) {
@@ -412,7 +419,14 @@ pub(super) fn show(
         || state.pins_only
         || state.filter != super::rows::QuickFilter::All
         || state.branch.is_some();
-    super::resources::inspector(ui, &mut state.inspector, &listing, records, filtered);
+    super::resources::inspector(
+        ui,
+        &mut state.inspector,
+        &mut state.cpu_view,
+        &listing,
+        records,
+        filtered,
+    );
     {
         TopBottomPanel::bottom(Id::new(("process-count", details)))
             .resizable(false)

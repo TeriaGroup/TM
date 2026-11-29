@@ -3,6 +3,15 @@ use std::collections::{HashMap, hash_map::Entry};
 pub mod cpuz;
 pub mod spd;
 
+pub const PRIMARY_TIMINGS: &[&str] = &["CL", "tRCDRD", "tRCDWR", "tRP", "tRAS", "tRC"];
+pub const SECONDARY_TIMINGS: &[&str] = &[
+    "tCWL", "tRRDS", "tRRDL", "tFAW", "tWTRS", "tWTRL", "tWR", "tRTP", "tRFC", "tRFC2", "tRFC4",
+    "tRFCsb", "tREFI",
+];
+pub const SMU_SOURCE: &str = "TM · AMD SMU";
+pub const UMC_SOURCE: &str = "TM · AMD UMC";
+pub const PMIC_SOURCE: &str = "TM · DDR5 PMIC5100 ADC";
+
 #[derive(Clone, Debug, Default)]
 pub struct Dimm {
     pub handle: u16,

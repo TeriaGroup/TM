@@ -1,9 +1,8 @@
-use super::{
-    Frame, GLOBAL, Kind, OwnedHandle, Reader, Resource, now, parse, request, snapshot, wide,
-};
+use super::{Frame, GLOBAL, Kind, Reader, Resource, now, parse, request, snapshot};
 use crate::performance::hotspot::{DieSample, DieState, ServiceState};
+use crate::publication::wide;
 use std::{
-    os::windows::io::{AsRawHandle, FromRawHandle},
+    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     time::{Duration, Instant},
 };
 use windows_sys::Win32::System::Threading::{

@@ -185,6 +185,7 @@ fn a_filtered_expanded_family_keeps_snapshot_indices_for_inspection() {
     let l = t.listing(&rs, 1, "publisher:издатель", false);
     assert_eq!((l.total, l.matched), (5, 3));
     assert_eq!(l.families[&4].value(Field::Memory), Some(125.));
+    assert_eq!(l.family_keys[&4], [rs[4].key, rs[2].key, rs[0].key]);
     assert_eq!(
         displayed_usage(&l, rs[4].key).value(Field::Memory),
         Some(20.)

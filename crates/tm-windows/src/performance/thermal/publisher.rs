@@ -2,30 +2,20 @@
 //! neither the shared section nor the refresh event accepts a device command or address.
 use super::{Kind, Resource, Unit};
 use crate::performance::{hotspot::millis as now, memory::spd};
+use crate::publication::request;
 use serde::Deserialize;
 use std::{
-    os::windows::{
-        io::{FromRawHandle, OwnedHandle},
-        process::CommandExt,
-    },
+    os::windows::process::CommandExt,
     process::{Child, Command, Stdio},
-    sync::{
-        Arc,
-        atomic::{AtomicU32, Ordering, fence},
-    },
+    sync::Arc,
     time::{Duration, Instant},
 };
-use windows_sys::Win32::{
-    System::{
-        Memory::*,
-        Threading::{CREATE_NO_WINDOW, EVENT_MODIFY_STATE, OpenEventW, SetEvent},
-    },
-    UI::Shell::IsUserAnAdmin,
-};
+use windows_sys::Win32::{System::Threading::CREATE_NO_WINDOW, UI::Shell::IsUserAnAdmin};
 const CAP: usize = 128 * 1024;
 const GLOBAL: &str = r"Global\Dufa.TM.Sensors.v1";
 mod die;
 mod fresh;
+mod ram;
 #[derive(Deserialize, Clone, PartialEq)]
 struct Dump {
     slot: String,
@@ -58,6 +48,8 @@ struct Frame {
     spd: Vec<Dump>,
     #[serde(default)]
     inventory_stamp: u64,
+    #[serde(default)]
+    memory_sample_ms: Option<u64>,
 }
 fn parse(bytes: &[u8], at: u64) -> Option<Frame> {
     if bytes.len() > CAP - 8 {
@@ -76,62 +68,8 @@ fn parse(bytes: &[u8], at: u64) -> Option<Frame> {
         ))
     .then_some(f)
 }
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(Some(0)).collect()
-}
-struct View(MEMORY_MAPPED_VIEW_ADDRESS);
-impl Drop for View {
-    fn drop(&mut self) {
-        unsafe {
-            UnmapViewOfFile(self.0);
-        }
-    }
-}
-fn request(name: &str) -> std::io::Result<()> {
-    unsafe {
-        let h = OpenEventW(
-            EVENT_MODIFY_STATE,
-            0,
-            wide(&format!("{name}.Refresh")).as_ptr(),
-        );
-        if h.is_null() {
-            return Err(std::io::Error::last_os_error());
-        }
-        let _owner = OwnedHandle::from_raw_handle(h);
-        if SetEvent(h) == 0 {
-            Err(std::io::Error::last_os_error())
-        } else {
-            Ok(())
-        }
-    }
-}
 fn snapshot(name: &str) -> Option<(u32, Vec<u8>)> {
-    unsafe {
-        let h = OpenFileMappingW(FILE_MAP_READ, 0, wide(name).as_ptr());
-        if h.is_null() {
-            return None;
-        }
-        let _owner = OwnedHandle::from_raw_handle(h);
-        let v = MapViewOfFile(h, FILE_MAP_READ, 0, 0, CAP);
-        if v.Value.is_null() {
-            return None;
-        }
-        let view = View(v);
-        let p = view.0.Value.cast::<u8>();
-        let sequence = &*p.cast::<AtomicU32>();
-        let before = sequence.load(Ordering::Acquire);
-        if before == 0 || before & 1 != 0 {
-            return None;
-        }
-        let len = p.add(4).cast::<u32>().read_volatile() as usize;
-        if !(2..=CAP - 8).contains(&len) {
-            return None;
-        }
-        let mut b = vec![0; len];
-        std::ptr::copy_nonoverlapping(p.add(8), b.as_mut_ptr(), len);
-        fence(Ordering::SeqCst);
-        (sequence.load(Ordering::Acquire) == before).then_some((before, b))
-    }
+    crate::publication::snapshot(name, CAP)
 }
 #[derive(Default)]
 pub(in crate::performance) struct Reader {
@@ -247,6 +185,7 @@ impl Reader {
         let nvidia = matches!(f.mode.as_str(), "driver" | "unavailable")
             && f.nvidia.as_deref() == Some("ready");
         die::apply(resources, &f, t);
+        ram::publish(resources, &f, t);
         if f.spd != self.last {
             self.modules = f
                 .spd
@@ -296,6 +235,7 @@ impl Reader {
         }
         for c in f.channels.into_iter().filter(|c| {
             c.owner != "gpu"
+                && !ram::native(&c.owner)
                 && (c.owner != "nvidia-thermal" || nvidia && c.key.starts_with("chip-"))
         }) {
             apply(resources, c, f.inventory_stamp, t);
@@ -335,6 +275,15 @@ fn apply(rs: &mut [Resource], c: Channel, inventory: u64, now: u64) {
             };
             let label = match (c.key.as_str(), u) {
                 ("power", Unit::Watts) => "Мощность пакета".into(),
+                ("cores-power", Unit::Watts) => "Мощность ядер (RAPL)".into(),
+                ("dram-power", Unit::Watts) => "Мощность DRAM (RAPL)".into(),
+                ("core-max", Unit::Celsius) => "Самое горячее ядро".into(),
+                (_, Unit::Celsius) if number("p-core-", 255).is_some() => {
+                    format!("P-ядро {}", &c.key[7..])
+                }
+                (_, Unit::Celsius) if number("e-core-", 255).is_some() => {
+                    format!("E-ядро {}", &c.key[7..])
+                }
                 ("temp", Unit::Celsius) => "Температура пакета".into(),
                 ("tdie", Unit::Celsius) => "Температура кристалла (Tdie)".into(),
                 ("tctl", Unit::Celsius) => "Управляющая температура (Tctl)".into(),
@@ -441,18 +390,6 @@ fn apply(rs: &mut [Resource], c: Channel, inventory: u64, now: u64) {
             );
             (Kind::Gpu, key, label, "TM · NVIDIA / PawnIO")
         }
-        "umc"
-            if u == Unit::Cycles
-                && ["A", "B"].contains(&c.device.as_str())
-                && ["CL", "tRCDRD", "tRCDWR", "tRP", "tRAS", "tRC"].contains(&c.key.as_str()) =>
-        {
-            (
-                Kind::Memory,
-                format!("timing-umc-{}-{}", c.device, c.key),
-                format!("{} · канал {}", c.key, c.device),
-                "TM · AMD UMC",
-            )
-        }
         "firmware" | "timing"
             if u == Unit::Cycles
                 && now.checked_sub(inventory).is_some_and(|age| age <= 310_000)
@@ -524,6 +461,44 @@ mod tests {
         assert!(parse(&b[..b.len() - 1], 100000).is_none());
     }
     #[test]
+    fn hybrid_core_temperature_and_rapl_keys_keep_their_socket_and_domain() {
+        let mut resources = [Resource::new("cpu", "", "", Kind::Cpu)];
+        for (socket, key, unit, value) in [
+            ("0", "p-core-1", "C", 71.),
+            ("0", "e-core-1", "C", 53.),
+            ("1", "p-core-1", "C", 59.),
+            ("0", "core-max", "C", 75.),
+            ("0", "dram-power", "W", 0.),
+            ("0", "cores-power", "W", 12.),
+            ("0", "p-core-2", "W", 15.),
+            ("0", "e-core-0", "C", 70.),
+        ] {
+            apply(
+                &mut resources,
+                Channel {
+                    owner: "cpu".into(),
+                    name: String::new(),
+                    device: socket.into(),
+                    key: key.into(),
+                    unit: unit.into(),
+                    value,
+                },
+                0,
+                0,
+            );
+        }
+        let d = &resources[0].diagnostics;
+        assert_eq!(d.sensors.len(), 6);
+        assert_eq!(
+            d.get("cpu-0-p-core-1").unwrap().series.label,
+            "CPU 0 · P-ядро 1"
+        );
+        assert_eq!(d.get("cpu-1-p-core-1").unwrap().series.value, Some(59.));
+        assert_eq!(d.get("cpu-0-e-core-1").unwrap().series.value, Some(53.));
+        assert_eq!(d.get("cpu-0-dram-power").unwrap().series.value, Some(0.));
+        assert!(d.get("cpu-0-power").is_none());
+    }
+    #[test]
     fn identical_gpus_and_rails_have_distinct_owners_and_units() {
         let mut r = [
             Resource::new("a", "", "RTX", Kind::Gpu),
@@ -568,6 +543,7 @@ mod tests {
             memory: "unavailable".into(),
             spd: vec![],
             inventory_stamp: 0,
+            memory_sample_ms: None,
             channels: [
                 ("PCI\\0", "hotspot", "C", 62.),
                 ("PCI\\0", "die-1", "C", 60.),
@@ -629,8 +605,9 @@ mod tests {
             unit: "cycles".into(),
             value: v,
         };
-        apply(&mut r, c("umc", "A", 30.), 0, 400_000);
-        apply(&mut r, c("umc", "B", 32.), 0, 400_000);
+        let mut legacy = parse(br#"{"version":1,"stamp":400000,"mode":"driver","memory":"unavailable","channels":[],"spd":[]}"#, 400_000).unwrap();
+        legacy.channels = vec![c("umc", "A", 30.), c("umc", "B", 32.)];
+        Reader::default().service_frame(&mut r, legacy, 400_000);
         apply(&mut r, c("firmware", "", 38.), 2, 400_000);
         assert!(r[0].diagnostics.get("bios-CL").is_none());
         apply(&mut r, c("firmware", "", 38.), 399_900, 400_000);

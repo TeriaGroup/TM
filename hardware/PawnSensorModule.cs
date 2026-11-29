@@ -1,0 +1,85 @@
+using System;
+using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+
+namespace TM.Hardware {
+    // Only the collector selects the signed resource and operation. Nothing here is exposed over IPC.
+    internal sealed class PawnSensorModule : IDisposable {
+        [DllImport("kernel32.dll",CharSet=CharSet.Unicode,ExactSpelling=true,SetLastError=true)]
+        static extern IntPtr LoadLibraryExW(string path,IntPtr file,uint flags);
+        [DllImport("kernel32.dll",CharSet=CharSet.Ansi,ExactSpelling=true)]
+        static extern IntPtr GetProcAddress(IntPtr library,string name);
+        [DllImport("kernel32.dll",ExactSpelling=true)] static extern bool FreeLibrary(IntPtr library);
+        [UnmanagedFunctionPointer(CallingConvention.Winapi,SetLastError=true)] delegate bool OpenFn(out IntPtr session);
+        [UnmanagedFunctionPointer(CallingConvention.Winapi,SetLastError=true)] delegate bool LoadFn(IntPtr session,[In]byte[] image,UIntPtr bytes);
+        [UnmanagedFunctionPointer(CallingConvention.Winapi,CharSet=CharSet.Ansi,SetLastError=true)]
+        delegate bool ExecuteFn(IntPtr session,string name,[In]long[] input,UIntPtr inCount,[Out]long[] output,UIntPtr outCount,out UIntPtr returned);
+        [UnmanagedFunctionPointer(CallingConvention.Winapi)] delegate bool CloseFn(IntPtr session);
+        IntPtr library,session;
+        ExecuteFn execute;
+        CloseFn close;
+
+        T Bind<T>(string name) where T:class {
+            IntPtr p=GetProcAddress(library,name);
+            return p==IntPtr.Zero?null:Marshal.GetDelegateForFunctionPointer(p,typeof(T)) as T;
+        }
+        internal static byte[] SignedImage(Assembly assembly,string resource,int size,string digest) {
+            using(var s=assembly.GetManifestResourceStream(resource)) {
+                if(s==null || s.Length!=size) return null;
+                using(var copy=new MemoryStream(size)) using(var sha=SHA256.Create()) {
+                    s.CopyTo(copy);
+                    var image=copy.ToArray();
+                    return BitConverter.ToString(sha.ComputeHash(image)).Replace("-","").ToLowerInvariant()==digest ? image : null;
+                }
+            }
+        }
+        internal static PawnSensorModule Open(byte[] image,out string state,out int error) {
+            var client=new PawnSensorModule();
+            bool owned=false;
+            error=0;state="module-invalid";
+            try {
+                if(image==null) return null;
+                string programFiles=Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+                state="client-missing";
+                if(String.IsNullOrEmpty(programFiles)||!Path.IsPathRooted(programFiles))return null;
+                // This x64 client is installed by the unmodified PawnIO setup in the TM bundle.
+                client.library=LoadLibraryExW(Path.Combine(programFiles,"PawnIO","PawnIOLib.dll"),IntPtr.Zero,0x800);
+                if(client.library==IntPtr.Zero){
+                    error=Marshal.GetLastWin32Error();
+                    if(error==5)state="access-denied";
+                    else if(error==193 || error==127)state="client-incompatible";
+                    else if(error!=2 && error!=3 && error!=126)state="open-failed";
+                    return null;
+                }
+                var open=client.Bind<OpenFn>("pawnio_open_win32");
+                var load=client.Bind<LoadFn>("pawnio_load_win32");
+                client.execute=client.Bind<ExecuteFn>("pawnio_execute_win32");
+                client.close=client.Bind<CloseFn>("pawnio_close_win32");
+                if(open==null || load==null || client.execute==null || client.close==null){state="client-incompatible";return null;}
+                IntPtr handle;
+                if(!open(out handle)){error=Marshal.GetLastWin32Error();state=error==5?"access-denied":"open-failed";return null;}
+                if(handle==IntPtr.Zero || handle==new IntPtr(-1)){state="open-failed";error=6;return null;}
+                client.session=handle;
+                if(!load(handle,image,new UIntPtr((uint)image.Length))){error=Marshal.GetLastWin32Error();state="module-rejected";return null;}
+                state="ready";owned=true;return client;
+            } finally {if(!owned)client.Dispose();}
+        }
+        internal long[] Read(string name,long[] input,uint count,out int error) {
+            var values=new long[count];UIntPtr used;
+            error=0;
+            // Sizes and the return count are in ULONG64 elements, not bytes (PawnIOLib.h).
+            if(!execute(session,name,input,new UIntPtr((uint)input.Length),values,new UIntPtr(count),out used)) {
+                error=Marshal.GetLastWin32Error();
+                if(error==0)error=31;
+                return null;
+            }
+            return used.ToUInt64()==count?values:null;
+        }
+        public void Dispose(){
+            if(session!=IntPtr.Zero){close(session);session=IntPtr.Zero;}
+            if(library!=IntPtr.Zero){FreeLibrary(library);library=IntPtr.Zero;}
+        }
+    }
+}

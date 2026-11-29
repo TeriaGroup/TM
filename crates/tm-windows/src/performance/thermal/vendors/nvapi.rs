@@ -2,6 +2,7 @@
 use super::{Handle, Library, Resource, Unit, system_library};
 use std::ptr::null_mut;
 mod power;
+mod profile;
 mod sensors;
 type Status = unsafe extern "C" fn() -> i32;
 type Enum = unsafe extern "C" fn(*mut Handle, *mut u32) -> i32;
@@ -29,6 +30,7 @@ pub(super) struct Nvapi {
     read: Option<Thermal>,
     power: Option<power::Monitor>,
     sensors: sensors::Sensors,
+    query: unsafe extern "C" fn(u32) -> Handle,
 }
 impl Nvapi {
     pub(super) fn open() -> Option<Self> {
@@ -70,18 +72,16 @@ impl Nvapi {
                 read,
                 power,
                 sensors,
+                query: get,
             })
         }
     }
-    pub(super) fn sample(&self, r: &mut Resource) {
+    fn physical(&self, wanted: u64) -> Option<Handle> {
         unsafe {
-            let Some(wanted) = super::gpu_luid(&r.key) else {
-                return;
-            };
             let mut count = 0;
             let mut handles = [null_mut(); 64];
             if (self.devices)(handles.as_mut_ptr(), &mut count) != 0 || count > 64 {
-                return;
+                return None;
             }
             for &h in &handles[..count as usize] {
                 let mut luid = 0;
@@ -100,7 +100,14 @@ impl Nvapi {
                 {
                     continue;
                 }
-                let physical = data.physical[0];
+                return Some(data.physical[0]);
+            }
+            None
+        }
+    }
+    pub(super) fn sample(&self, r: &mut Resource) {
+        if let Some(physical) = super::gpu_luid(&r.key).and_then(|id| self.physical(id)) {
+            unsafe {
                 self.sensors.sample(physical, &mut r.diagnostics);
                 if let Some(power) = &self.power {
                     power.sample(physical, &mut r.diagnostics);
@@ -125,7 +132,6 @@ impl Nvapi {
                     r.diagnostics
                         .sensor(k, l, Unit::Celsius, f64::from(v), "NVIDIA NVAPI");
                 }
-                break;
             }
         }
     }

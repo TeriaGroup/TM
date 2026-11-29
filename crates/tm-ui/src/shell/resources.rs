@@ -1,5 +1,7 @@
+mod cpu;
 use super::rows::{Field, Listing, Usage, cell};
 use crate::management::format_bytes;
+pub(super) use cpu::CpuView;
 use eframe::egui::{self, RichText, Ui};
 use tm_core::ProcessKey;
 use tm_windows::{
@@ -234,11 +236,13 @@ fn report(r: &Record, u: &Usage) -> String {
 pub(super) fn inspector(
     ui: &Ui,
     target: &mut Option<(ProcessKey, bool)>,
+    cpu: &mut CpuView,
     listing: &Listing,
     records: &[Record],
     filtered: bool,
 ) {
     let Some((key, mut family)) = *target else {
+        cpu.reset();
         return;
     };
     let found = records.iter().enumerate().find(|(_, r)| r.key == key);
@@ -266,27 +270,53 @@ pub(super) fn inspector(
             } else {
                 &individual
             };
+            let single = [r.key];
+            let keys = if family {
+                listing
+                    .family_keys
+                    .get(&index)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&single)
+            } else {
+                &single
+            };
+            cpu.select(keys);
             ui.separator();
-            egui::ScrollArea::vertical()
-                .id_salt(("app-resource-scroll", key, family))
-                .max_height((ui.ctx().screen_rect().height() - 205.).max(76.))
-                .show(ui, |ui| readings(ui, r, u, filtered));
+            ui.horizontal_wrapped(|ui| {
+                ui.selectable_value(&mut cpu.open, false, "Обзор");
+                ui.selectable_value(&mut cpu.open, true, "Потоки ЦП");
+            });
+            let height = (ui.ctx().screen_rect().height() - 248.).max(76.);
+            if cpu.open {
+                cpu.show(ui, height);
+            } else {
+                egui::ScrollArea::vertical()
+                    .id_salt(("app-resource-scroll", key, family))
+                    .max_height(height)
+                    .show(ui, |ui| readings(ui, r, u, filtered));
+            }
             ui.separator();
             ui.horizontal_wrapped(|ui| {
                 crate::appearance::copy_button(
                     ui,
                     (key, family),
                     "Копировать показатели",
-                    || report(r, u),
+                    || {
+                        let mut text = report(r, u);
+                        cpu.append_report(&mut text);
+                        text
+                    },
                 );
                 close = ui.button("Закрыть").clicked();
             });
         } else {
+            cpu.reset();
             ui.label("Этого экземпляра процесса больше нет в списке.");
             close = ui.button("Закрыть").clicked();
         }
     });
     *target = if close || popup.should_close() {
+        cpu.reset();
         None
     } else {
         Some((key, family))

@@ -13,7 +13,7 @@ namespace TM.Hardware {
     internal sealed class Dump { public string slot,hex; }
     internal sealed class Frame {
         public int version=1;
-        public long stamp,inventory_stamp;
+        public long stamp,inventory_stamp,memory_sample_ms;
         public string mode,memory,nvidia;
         public int nvidia_error;
         public List<DieProbe> hotspots=new List<DieProbe>();
@@ -34,15 +34,13 @@ namespace TM.Hardware {
                 else return new byte[0];
             }
         }
-        internal static void Publish(MemoryMappedViewAccessor view,EventWaitHandle notice,ref int sequence,Frame frame) {
-            byte[] json=Encode(frame);
-            if(json.Length<2)return;
+        internal static void Publish(MemoryMappedViewAccessor view,EventWaitHandle notice,ref int sequence,ArraySegment<byte> bytes) {
             // Odd: being written. Even, nonzero: complete. Signal only after committing the body.
             if(sequence==-2)sequence=0;
             view.Write(0,++sequence);
             Thread.MemoryBarrier();
-            view.Write(4,json.Length);
-            view.WriteArray(8,json,0,json.Length);
+            view.Write(4,bytes.Count);
+            view.WriteArray(8,bytes.Array,bytes.Offset,bytes.Count);
             Thread.MemoryBarrier();
             view.Write(0,++sequence);
             if(notice!=null)notice.Set();

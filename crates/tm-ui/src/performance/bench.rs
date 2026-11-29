@@ -1,5 +1,11 @@
+#[cfg(test)]
+mod tests;
+mod trial;
+
+use self::trial::{Finish, MIB, SIZES, Settings, Trial, number, title};
 use eframe::egui::{self, Ui};
 use std::{
+    collections::VecDeque,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -7,9 +13,13 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tm_windows::performance::benchmark::{self, Failure, Mode, ResultRow, Update};
+use tm_windows::performance::{
+    Resource, Unit,
+    benchmark::{self, Failure, Mode, Operation, Placement, Update},
+};
 
 enum Message {
+    Placed(Placement),
     Step(Update),
     End(Result<(), Failure>, Duration),
 }
@@ -23,152 +33,215 @@ impl Drop for Run {
         self.stop.store(true, Ordering::Relaxed);
     }
 }
+#[derive(Default)]
 pub(super) struct Bench {
     run: Option<Run>,
-    mode: Mode,
-    mib: usize,
-    rows: Vec<ResultRow>,
-    phase: String,
-    progress: f32,
-    outcome: Option<(String, bool)>,
-    configuration: String,
-}
-impl Default for Bench {
-    fn default() -> Self {
-        Self {
-            run: None,
-            mode: Mode::Quick,
-            mib: 256,
-            rows: vec![],
-            phase: String::new(),
-            progress: 0.,
-            outcome: None,
-            configuration: String::new(),
-        }
-    }
+    settings: Settings,
+    current: Option<Trial>,
+    // Only completed trials are eligible as a reference. Keep the current (even partial) run separate.
+    history: VecDeque<Trial>,
+    available: Option<(Instant, Option<u64>)>,
 }
 impl Bench {
     pub fn has_report(&self) -> bool {
-        self.run.is_some() || self.outcome.is_some() || !self.rows.is_empty()
+        self.current.is_some()
+    }
+    pub(super) fn ongoing(&self) -> Option<&str> {
+        let r = self.run.as_ref()?;
+        Some(if r.stop.load(Ordering::Relaxed) {
+            "Остановка…"
+        } else {
+            &self.current.as_ref()?.phase
+        })
+    }
+    fn reference(&self) -> Option<&Trial> {
+        self.history
+            .iter()
+            .find(|p| self.current.as_ref().is_some_and(|t| t.comparable(p)))
+    }
+    pub fn report(&self) -> String {
+        self.current
+            .as_ref()
+            .map(|t| t.report(self.reference()))
+            .unwrap_or_default()
     }
     fn start(&mut self, ctx: egui::Context) {
         if self.run.is_some() {
             return;
         }
-        let (mode, mib) = (self.mode, self.mib);
-        let (stop, (tx, rx)) = (Arc::new(AtomicBool::new(false)), mpsc::channel());
+        let settings = self.settings;
+        let preferred = self
+            .current
+            .as_ref()
+            .and_then(|t| t.cpu)
+            .or_else(|| self.history.front().and_then(|t| t.cpu));
+        let id = self.current.as_ref().map_or(1, |t| t.id + 1);
+        if let Some(previous) = self.current.take().filter(Trial::completed) {
+            self.history.push_front(previous);
+            self.history.truncate(5);
+        }
+        self.current = Some(Trial::new(settings, id));
+        let (tx, rx) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
         let token = stop.clone();
         let at = Instant::now();
-        self.rows.clear();
-        self.progress = 0.;
-        self.phase = "Подготовка".into();
-        self.outcome = None;
-        self.configuration = format!(
-            "{} · {mib} МиБ · один поток",
-            if mode == Mode::Quick {
-                "Быстрый тест"
-            } else {
-                "Расширенный тест"
-            }
-        );
         match std::thread::Builder::new()
             .name("memory-cache-test".into())
             .spawn(move || {
-                let result = benchmark::run(mode, mib, &token, |e| {
-                    let _ = tx.send(Message::Step(e));
-                    ctx.request_repaint();
-                });
+                let result = benchmark::run_on(
+                    settings.mode,
+                    settings.mib,
+                    preferred,
+                    &token,
+                    |cpu| {
+                        let _ = tx.send(Message::Placed(cpu));
+                    },
+                    |e| {
+                        let _ = tx.send(Message::Step(e));
+                        ctx.request_repaint();
+                    },
+                );
                 let _ = tx.send(Message::End(result, at.elapsed()));
                 ctx.request_repaint();
             }) {
             Ok(_) => self.run = Some(Run { stop, rx, at }),
-            Err(e) => self.outcome = Some((e.to_string(), true)),
+            Err(e) => self.interrupted(format!("Не удалось запустить рабочий поток: {e}")),
         }
     }
-    fn poll(&mut self) {
-        let Some(run) = &self.run else { return };
+    fn interrupted(&mut self, message: String) {
+        let elapsed = self.run.as_ref().map_or(Duration::ZERO, |r| r.at.elapsed());
+        if let Some(t) = &mut self.current {
+            t.end = Some((Finish::Failed(message), elapsed));
+        }
+        self.run = None;
+    }
+    pub(super) fn poll(&mut self) {
+        let (Some(run), Some(t)) = (&self.run, &mut self.current) else {
+            return;
+        };
         loop {
             match run.rx.try_recv() {
-                Ok(Message::Step(Update::Measurement(row))) => self.rows.push(row),
+                Ok(Message::Placed(p)) => {
+                    t.cpu = p.cpu;
+                    t.largest_cache = p.largest_cache;
+                }
+                Ok(Message::Step(Update::Reading {
+                    level,
+                    bytes,
+                    operation,
+                    value,
+                })) => t.reading(level, bytes, operation, value),
+                Ok(Message::Step(Update::Measurement(_))) => {}
                 Ok(Message::Step(Update::Progress {
                     phase,
                     completed,
                     total,
                 })) => {
-                    self.phase = phase;
-                    self.progress = completed as f32 / total.max(1) as f32;
+                    t.phase = phase;
+                    t.steps = (completed, total);
                 }
-                Ok(Message::End(result, t)) => {
-                    self.outcome = Some(match result {
-                        Ok(()) => (
-                            format!(
-                                "Проверено {} МиБ за {} с. Ошибок в проверенном буфере не найдено.",
-                                self.mib,
-                                format!("{:.1}", t.as_secs_f32()).replace('.', ",")
-                            ),
-                            false,
-                        ),
-                        Err(Failure::Cancelled) => (
-                            "Остановлено. Сохранены только завершённые измерения.".into(),
-                            false,
-                        ),
-                        Err(e) => (e.to_string(), true),
-                    });
+                Ok(Message::End(result, duration)) => {
+                    t.end = Some((result.into(), duration));
                     self.run = None;
                     break;
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    self.outcome = Some(("Поток тестирования прерван.".into(), true));
-                    self.run = None;
+                    self.interrupted("Рабочий поток завершился до окончания теста.".into());
                     break;
                 }
             }
         }
     }
-    pub fn report(&self) -> String {
-        let mut s = format!(
-            "{}\r\nУровень\tРабочий набор, Б\tЧтение, ГиБ/с\tЗапись, ГиБ/с\tКопирование, ГиБ/с\tЗадержка, нс\r\n",
-            self.configuration
-        );
-        for r in &self.rows {
-            s += &format!(
-                "{}\t{}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\r\n",
-                r.level, r.bytes, r.read, r.write, r.copy, r.latency
-            )
-            .replace('.', ",");
-        }
-        if let Some((end, _)) = &self.outcome {
-            s += end;
-        } else if self.run.is_some() {
-            s += "Тест выполняется";
-        }
-        s
-    }
-    pub fn show(&mut self, ui: &mut Ui) {
+    pub fn show(&mut self, ui: &mut Ui, memory: &Resource, frozen: bool) {
         self.poll();
-        ui.heading("Память и кэш");
-        ui.label("Измерьте скорость и задержку на одном ядре, затем проверьте, что записанные данные читаются без изменений.");
-        let running = self.run.is_some();
-        ui.add_space(6.);
-        ui.add_enabled_ui(!running, |ui| {
+        ui.heading("Скорость памяти и кэша");
+        if let Some((_, rate)) = memory.details.iter().find(|(k, _)| k == "Скорость") {
+            ui.label(format!("Настройка модулей: {rate} (SMBIOS). Тест измеряет чтение, запись и копирование в ГиБ/с, задержку — в нс."));
+        } else {
+            ui.label("Тест измеряет чтение, запись и копирование в ГиБ/с, задержку — в нс.");
+        }
+        if frozen {
+            ui.weak("Графики зафиксированы. Тест использует текущую память компьютера.");
+        }
+        let idle = self.run.is_none();
+        if idle
+            && self
+                .available
+                .is_none_or(|(t, _)| t.elapsed() >= Duration::from_secs(2))
+        {
+            self.available = Some((Instant::now(), benchmark::available_bytes()));
+        }
+        let available = self.available.and_then(|(_, v)| v);
+        let placement_cache = self.current.as_ref().and_then(|t| t.largest_cache);
+        ui.add_enabled_ui(idle, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.selectable_value(&mut self.mode, Mode::Quick, "Быстрый");
-                ui.selectable_value(&mut self.mode, Mode::Extended, "Расширенный");
-                egui::ComboBox::from_id_salt("test-working-set")
-                    .selected_text(format!("{} МиБ", self.mib))
+                for mode in [Mode::Speed, Mode::Quick, Mode::Extended] {
+                    tm_fluent::tab(ui, &mut self.settings.mode, mode, title(mode));
+                }
+            });
+            ui.weak(match self.settings.mode {
+                Mode::Speed => "Три замера на операцию, без проверки целостности.",
+                Mode::Quick => {
+                    "Три замера на операцию, затем три шаблона проверки выделенного буфера."
+                }
+                Mode::Extended => {
+                    "Пять замеров на операцию, восемь шаблонов и адресный тест March C−."
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                egui::ComboBox::from_label("Размер буфера")
+                    .selected_text(format!("{} МиБ", self.settings.mib))
                     .show_ui(ui, |ui| {
-                        for n in [64, 128, 256, 512, 1024] {
-                            ui.selectable_value(&mut self.mib, n, format!("{n} МиБ"));
+                        for n in SIZES {
+                            ui.selectable_value(&mut self.settings.mib, n, format!("{n} МиБ"));
                         }
                     });
-            })
+                if let Some(n) = available {
+                    ui.weak(format!(
+                        "Доступно перед запуском: {}",
+                        crate::management::format_bytes(n as f64)
+                    ));
+                }
+            });
         });
-        ui.weak(if self.mode == Mode::Quick {
-            "3 замера на операцию, 3 шаблона проверки."
-        } else {
-            "5 замеров на операцию, 8 шаблонов и адресный тест March C−."
-        });
+        if let Some(cache) = placement_cache.or(memory.diagnostics.largest_data_cache)
+            && self.settings.mib * MIB <= cache
+        {
+            let context = if placement_cache.is_some() {
+                "выбранного логического ЦП"
+            } else {
+                "по данным топологии Windows"
+            };
+            ui.label(format!(
+                "Буфер может поместиться в кэше. Наибольший кэш {context}: {}.",
+                Unit::Bytes.format(Some(cache as f64))
+            ));
+            if idle
+                && let Some(n) = self.settings.ram_size(cache, available)
+                && ui
+                    .button(format!("Выбрать {n} МиБ для замера ОЗУ"))
+                    .clicked()
+            {
+                self.settings.mib = n;
+            }
+        }
+        let fits = benchmark::fits(self.settings.mib, available);
+        if idle && !fits {
+            ui.label(if available.is_none() {
+                "Не удалось узнать объём доступной ОЗУ."
+            } else {
+                "Для теста можно занять не более четверти доступной ОЗУ."
+            });
+            if let Some(n) = SIZES
+                .into_iter()
+                .rev()
+                .find(|&n| benchmark::fits(n, available))
+                && ui.button(format!("Выбрать {n} МиБ")).clicked()
+            {
+                self.settings.mib = n;
+            }
+        }
         ui.horizontal_wrapped(|ui| {
             if let Some(run) = &self.run {
                 let stopping = run.stop.load(Ordering::Relaxed);
@@ -176,7 +249,7 @@ impl Bench {
                     .add_enabled(
                         !stopping,
                         egui::Button::new(if stopping {
-                            "Останавливаем…"
+                            "Остановка…"
                         } else {
                             "Остановить"
                         }),
@@ -185,18 +258,24 @@ impl Bench {
                 {
                     run.stop.store(true, Ordering::Relaxed);
                 }
-                ui.label(format!("{:.0} с", run.at.elapsed().as_secs_f64()));
-            } else if ui
-                .button(if self.outcome.is_some() {
+                ui.label(format!(
+                    "Прошло {} с",
+                    number(run.at.elapsed().as_secs_f64(), 1)
+                ));
+            } else if tm_fluent::accent_button(
+                ui,
+                if self.current.is_some() {
                     "Запустить снова"
                 } else {
                     "Запустить тест"
-                })
-                .clicked()
+                },
+                fits,
+            )
+            .clicked()
             {
                 self.start(ui.ctx().clone());
             }
-            if !self.rows.is_empty() || self.outcome.is_some() {
+            if self.has_report() {
                 crate::appearance::copy_button(
                     ui,
                     "copy-memory-test",
@@ -205,67 +284,110 @@ impl Bench {
                 );
             }
         });
-        if self.run.is_some() {
-            ui.add(egui::ProgressBar::new(self.progress).text(&self.phase));
-            ui.ctx().request_repaint_after(Duration::from_millis(200));
-        }
-        if let Some((out, error)) = &self.outcome {
-            if *error {
-                ui.colored_label(ui.visuals().error_fg_color, out);
-            } else {
-                ui.strong(out);
-            }
-        }
-        if !self.rows.is_empty() {
+        if let Some(t) = &self.current {
             ui.separator();
-            ui.weak(&self.configuration);
-            if ui.available_width() >= 490. {
-                egui::Grid::new("cache-results")
-                    .striped(true)
-                    .show(ui, |ui| {
-                        for label in ["Набор", "Чтение¹", "Запись¹", "Копия¹", "Задержка"]
-                        {
-                            ui.strong(label);
-                        }
-                        ui.end_row();
-                        for r in &self.rows {
-                            ui.label(format!(
-                                "{} · {}",
-                                r.level,
-                                crate::management::format_bytes(r.bytes as f64)
-                            ));
-                            for x in [r.read, r.write, r.copy] {
-                                ui.monospace(format!("{x:.2}").replace('.', ","));
-                            }
-                            ui.monospace(format!("{:.1} нс", r.latency).replace('.', ","));
-                            ui.end_row();
-                        }
-                    });
-                ui.weak("¹ ГиБ/с");
+            ui.strong(t.configuration());
+            if self.run.is_some() {
+                let (n, total) = t.steps;
+                let progress = n as f32 / total.max(1) as f32;
+                let text = if total == 0 {
+                    t.phase.clone()
+                } else {
+                    format!("Шаг {} из {total} · {}", (n + 1).min(total), t.phase)
+                };
+                let bar = ui.add(egui::ProgressBar::new(progress).text(&text));
+                ui.ctx()
+                    .accesskit_node_builder(bar.id, |n| n.set_label(text));
+                ui.ctx().request_repaint_after(Duration::from_millis(200));
+            } else if matches!(t.end, Some((Finish::Failed(_), _))) {
+                ui.colored_label(ui.visuals().error_fg_color, t.status());
             } else {
-                for r in &self.rows {
-                    ui.strong(
-                        format!(
-                            "{} · {}",
-                            r.level,
-                            crate::management::format_bytes(r.bytes as f64)
-                        )
-                        .replace('.', ","),
-                    );
-                    ui.label(
-                        format!(
-                            "Чтение {:.2} · запись {:.2} · копия {:.2} ГиБ/с\nЗадержка {:.1} нс",
-                            r.read, r.write, r.copy, r.latency
-                        )
-                        .replace('.', ","),
-                    );
+                ui.label(t.status());
+            }
+            results(ui, t, self.reference());
+        }
+        if !self.history.is_empty() {
+            egui::CollapsingHeader::new(format!(
+                "Предыдущие успешные замеры ({})",
+                self.history.len()
+            ))
+            .show(ui, |ui| {
+                for trial in &self.history {
+                    ui.push_id(trial.id, |ui| {
+                        ui.strong(trial.configuration());
+                        results(ui, trial, None);
+                        crate::appearance::copy_button(
+                            ui,
+                            ("previous", trial.id),
+                            "Копировать этот замер",
+                            || trial.report(None),
+                        );
+                    });
+                }
+            });
+        }
+        egui::CollapsingHeader::new("Как сравнивать результаты").show(ui,|ui|{
+            ui.label("Один рабочий поток, медиана после прогрева. При повторе TM старается использовать тот же логический ЦП. Сравниваются основной буфер, режим, размер и привязка; фоновые программы могут влиять на результат.");
+            ui.label("Чтение, запись и копирование: больше — быстрее. Копирование считает полезные байты один раз. Задержка: меньше — быстрее; это время одного зависимого обращения к случайной кэш-линии.");
+            ui.label("Наборы L1D/L2/L3 занимают ¾ кэша выбранного ядра. «ОЗУ» означает буфер больше последнего известного кэша; «Буфер» может помещаться в кэше. Проверка данных относится только к выделенному буферу.");
+        });
+    }
+}
+fn results(ui: &mut Ui, t: &Trial, previous: Option<&Trial>) {
+    if t.rows.is_empty() {
+        return;
+    }
+    let wide = ui.available_width() >= 550.;
+    if wide {
+        egui::Grid::new(("bench-results", t.id))
+            .striped(true)
+            .show(ui, |ui| {
+                for label in ["Набор", "Чтение", "Запись", "Копирование", "Задержка"]
+                {
+                    ui.strong(label);
+                }
+                ui.end_row();
+                for row in &t.rows {
+                    ui.label(format!(
+                        "{} · {}",
+                        row.level,
+                        crate::management::format_bytes(row.bytes as f64)
+                    ));
+                    for op in Operation::ALL {
+                        ui.monospace(row.value(op));
+                    }
+                    ui.end_row();
+                }
+            });
+        ui.weak("Чтение, запись, копирование — ГиБ/с; задержка — нс.");
+    } else {
+        for row in &t.rows {
+            ui.strong(format!(
+                "{} · {}",
+                row.level,
+                crate::management::format_bytes(row.bytes as f64)
+            ));
+            ui.horizontal_wrapped(|ui| {
+                for op in Operation::ALL {
+                    let unit = if op == Operation::Latency {
+                        "нс"
+                    } else {
+                        "ГиБ/с"
+                    };
+                    ui.label(format!("{}: {} {unit}", op.label(), row.value(op)));
+                }
+            });
+        }
+    }
+    if let Some(p) = previous {
+        ui.strong(format!("Основной буфер к замеру №{}", p.id));
+        ui.horizontal_wrapped(|ui| {
+            for op in Operation::ALL {
+                if let Some(delta) = t.difference(p, op) {
+                    ui.label(format!("{}: {delta}", op.label()));
                 }
             }
-        }
-        egui::CollapsingHeader::new("Как читать результат").show(ui,|ui|{
-            ui.label("L1D, L2 и L3 — рабочие наборы в ¾ соответствующего кэша выбранного ядра. Строка «ОЗУ» появляется, когда буфер больше последнего известного кэша. Иначе он подписан «Буфер»: данные могут помещаться в кэше. Неподтверждённые уровни пропускаются.");
-            ui.label("После прогрева берётся медиана замеров. Копирование считает полезные байты один раз. Задержка — время одного зависимого обращения к случайной кэш-линии.");
-            ui.label("Проверяется выделенный процессу буфер, не вся установленная память. Фоновая нагрузка влияет на результат. Тест можно остановить или оставить работать на другой вкладке.");
         });
+        ui.weak("Для задержки снижение означает улучшение.");
     }
 }

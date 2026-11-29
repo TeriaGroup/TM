@@ -115,6 +115,10 @@ pub(super) fn owner(h: &OwnedHandle) -> Option<String> {
 }
 
 pub(crate) fn version(path: &str) -> (String, String) {
+    version_fields(path, "FileDescription", "CompanyName")
+}
+
+pub(crate) fn version_fields(path: &str, first: &str, second: &str) -> (String, String) {
     use std::path::{Component, Path, Prefix};
     let Some(Component::Prefix(prefix)) = Path::new(path).components().next() else {
         return Default::default();
@@ -180,7 +184,7 @@ pub(crate) fn version(path: &str) -> (String, String) {
             })
             .unwrap_or_default()
         };
-        (field("FileDescription"), field("CompanyName"))
+        (field(first), field(second))
     }
 }
 

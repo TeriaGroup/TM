@@ -6,6 +6,209 @@ use eframe::egui::{
 use tm_windows::performance::Kind;
 
 #[test]
+fn controller_screen_and_copy_keep_live_ratios_channels_firmware_and_profiles_distinct() {
+    use tm_windows::performance::{
+        Series, Unit,
+        diagnostics::Sensor,
+        memory::{PMIC_SOURCE, SMU_SOURCE, UMC_SOURCE, spd},
+    };
+    let mut r = Resource {
+        key: "ram".into(),
+        title: "Память".into(),
+        kind: Kind::Memory,
+        model: String::new(),
+        disk_index: None,
+        diagnostics: Default::default(),
+        series: vec![],
+        details: vec![],
+        composition: vec![],
+    };
+    r.diagnostics.modules = vec![Dimm {
+        handle: 1,
+        locator: "DIMM B2".into(),
+        part: "Test".into(),
+        configured: Some(6000),
+        ..Default::default()
+    }]
+    .into();
+    r.diagnostics.spd = vec![spd::Module {
+        slot: "SPD 1 / 0x51".into(),
+        part: "Test".into(),
+        serial: String::new(),
+        rows: vec![(
+            "EXPO №1".into(),
+            "6000 МТ/с · 38–38–38–78 · VDD 1250 мВ".into(),
+        )],
+    }]
+    .into();
+    for (key, label, unit, v, source) in [
+        ("ram-smu-MCLK", "MCLK", Unit::Mhz, 3000., SMU_SOURCE),
+        ("ram-smu-UCLK", "UCLK", Unit::Mhz, 1500., SMU_SOURCE),
+        ("ram-smu-FCLK", "FCLK", Unit::Mhz, 2000., SMU_SOURCE),
+        ("ram-smu-VSOC", "VDDCR_SOC", Unit::Volts, 1.125, SMU_SOURCE),
+        (
+            "ram-pmic-SPD 1 / 0x51-VDD",
+            "VDD",
+            Unit::Volts,
+            1.2,
+            PMIC_SOURCE,
+        ),
+        (
+            "timing-umc-A-CL",
+            "CL · канал A",
+            Unit::Cycles,
+            30.,
+            UMC_SOURCE,
+        ),
+        (
+            "timing-umc-B-CL",
+            "CL · канал B",
+            Unit::Cycles,
+            32.,
+            UMC_SOURCE,
+        ),
+        (
+            "timing-umc-B-tREFI",
+            "tREFI · канал B",
+            Unit::Cycles,
+            65535.,
+            UMC_SOURCE,
+        ),
+        ("timing-CL", "CL", Unit::Cycles, 34., "TM · AMD UEFI"),
+        ("bios-CL", "CL", Unit::Cycles, 38., "TM · AMD UEFI"),
+    ] {
+        r.diagnostics.sensors.push(Sensor {
+            series: Series {
+                key: key.into(),
+                label: label.into(),
+                unit,
+                value: Some(v),
+                limit: None,
+            },
+            source,
+        });
+    }
+    let ctx = Context::default();
+    ctx.enable_accesskit();
+    r.diagnostics.memory_live_until =
+        Some(std::time::Instant::now() + std::time::Duration::from_secs(10));
+    let mut view = Modules::default();
+    let mut draw = |events| {
+        ctx.run(
+            RawInput {
+                events,
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(350., 2200.))),
+                ..Default::default()
+            },
+            |ctx| {
+                CentralPanel::default().show(ctx, |ui| view.show(ui, &r));
+            },
+        )
+    };
+    draw(vec![]);
+    let out = draw(vec![]);
+    let nodes = &out.platform_output.accesskit_update.as_ref().unwrap().nodes;
+    for text in [
+        "6 : 3 : 4",
+        "Вторичные тайминги",
+        "65535 такт.",
+        "1,200 В",
+        "Тайминги по данным UEFI",
+    ] {
+        assert!(
+            nodes
+                .iter()
+                .any(|(_, n)| n.label() == Some(text) || n.value() == Some(text)),
+            "{text}"
+        );
+    }
+    let target = nodes
+        .iter()
+        .find(|(_, n)| n.label() == Some("Копировать слоты"))
+        .unwrap()
+        .0;
+    let out = draw(vec![Event::AccessKitActionRequest(ActionRequest {
+        target,
+        action: Action::Click,
+        data: None,
+    })]);
+    let copied = out
+        .platform_output
+        .commands
+        .iter()
+        .find_map(|v| {
+            if let OutputCommand::CopyText(s) = v {
+                Some(s.as_str())
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    for expected in [
+        "MCLK : UCLK : FCLK\t6 : 3 : 4",
+        "VDDCR_SOC\t1,125 В",
+        "SPD 1 / 0x51 · VDD\t1,200 В",
+        "SPD 1 / 0x51 · VDDQ\t—",
+        "CL\t30 такт.\t32 такт.",
+        "tREFI\t—\t65535 такт.",
+        "Тайминги по данным UEFI · TM · AMD UEFI\r\nCL\t34 такт.",
+        "Настройки UEFI · TM · AMD UEFI\r\nCL\t38 такт.",
+        "EXPO №1\t6000 МТ/с",
+    ] {
+        assert!(copied.contains(expected), "{expected}");
+    }
+    r.diagnostics
+        .sensors
+        .iter_mut()
+        .find(|s| s.series.key == "ram-smu-FCLK")
+        .unwrap()
+        .series
+        .value = Some(2001.);
+    assert!(
+        view.report(&r)
+            .contains("MCLK : UCLK : FCLK\t≈ 1 : 0,500 : 0,667")
+    );
+    r.diagnostics
+        .sensors
+        .retain(|s| s.series.key != "ram-smu-MCLK");
+    let partial = view.report(&r);
+    assert!(
+        partial.contains("MCLK · память\t—")
+            && partial.contains("MCLK : UCLK : FCLK\t—")
+            && partial.contains("EXPO №1")
+    );
+    r.diagnostics.memory_live_until =
+        Some(std::time::Instant::now() - std::time::Duration::from_secs(1));
+    let stale = view.report(&r);
+    assert!(
+        !stale.contains("1500 МГц")
+            && !stale.contains("1,200 В")
+            && !stale.contains("65535 такт.")
+            && stale.contains("EXPO №1")
+    );
+    r.diagnostics.modules = Default::default();
+    // The previous copy shows «Скопировано» for 1.5 s; inspect the normal button afterwards.
+    let later = ctx.input(|i| i.time) + 2.;
+    let out = ctx.run(
+        RawInput {
+            time: Some(later),
+            ..Default::default()
+        },
+        |ctx| {
+            CentralPanel::default().show(ctx, |ui| view.show(ui, &r));
+        },
+    );
+    assert!(
+        out.platform_output
+            .accesskit_update
+            .unwrap()
+            .nodes
+            .iter()
+            .any(|(_, n)| n.label() == Some("Копировать показания"))
+    );
+}
+
+#[test]
 fn choosing_an_empty_socket_and_reordering_firmware_rows_keeps_copy_on_its_handle() {
     let installed = Dimm {
         handle: 52,

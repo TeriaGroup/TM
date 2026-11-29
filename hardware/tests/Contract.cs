@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Security.Cryptography;
 using LibreHardwareMonitor.Hardware;
@@ -96,23 +97,104 @@ namespace TM.Hardware {
                 crowded.channels.Take(12).Select(c=>c.device).SequenceEqual(crowded.nvidia_probed));
             Console.WriteLine("GPU contract: pinned Nvidia module, valid die maximum, sparse VRAM, distinct rails, clocks and stopped fan OK.");
         }
-        static void Main(){
-            HotspotReadout();
-            Reconnect();
-            GpuReadings();
-            var f=new Frame();
-            uint a=30u|(96u<<8)|(38u<<16)|(40u<<24),b=134u|(38u<<16);
-            RyzenTimings.Decode(f,"A",true,6000,a,b);
-            RyzenTimings.Decode(f,"B",false,48,16u|(36u<<8)|(18u<<16)|(18u<<24),54u|(18u<<16));
-            Require(f.channels.Count==12);
-            foreach(var entry in new[]{Tuple.Create("A","CL",30),Tuple.Create("A","tRCDRD",38),Tuple.Create("A","tRCDWR",40),Tuple.Create("A","tRAS",96),Tuple.Create("A","tRC",134),Tuple.Create("B","CL",16),Tuple.Create("B","tRP",18)}) {
-                Require(f.channels.Single(x=>x.owner=="umc"&&x.device==entry.Item1&&x.key==entry.Item2).value==entry.Item3);
+        static void MemoryTimings() {
+            var regs=new Dictionary<uint,uint>{{0x50008,1},{0x50200,3000},{0x50204,0x2826601e},{0x50208,0x00260086},
+                {0x5020c,0x0c000804},{0x50210,0xa0},{0x50214,0x0010081c},{0x50218,0x98},{0x50230,0x1234ffff},
+                {0x50260,0x00C00138},{0x50268,0x01900270},{0x502c8,0x000300f0}};
+            Func<uint,uint> read=k=>regs.ContainsKey(k)?regs[k]:0;
+            var f=new Frame();RyzenTimings.ChannelTimings(f,"A",true,read);
+            Func<string,string,double> v=(ch,k)=>f.channels.Single(c=>c.owner=="umc"&&c.device==ch&&c.key==k&&c.unit=="cycles").value;
+            Require(v("A","CL")==30 && v("A","tRAS")==96 && v("A","tRCDRD")==38 && v("A","tRCDWR")==40 && v("A","tRC")==134);
+            Require(v("A","tFAW")==160 && v("A","tCWL")==28 && v("A","tRRDS")==4 && v("A","tRRDL")==8 && v("A","tRTP")==12);
+            Require(v("A","tWTRS")==8 && v("A","tWTRL")==16 && v("A","tWR")==152 && v("A","tREFI")==65535);
+            Require(v("A","tRFC")==624 && v("A","tRFC2")==400 && v("A","tRFCsb")==240);
+            int n=f.channels.Count;
+            regs[0x50008]=uint.MaxValue;RyzenTimings.ChannelTimings(f,"A",true,read);
+            regs[0x50008]=1;regs[0x50df0]=1u<<19;RyzenTimings.ChannelTimings(f,"A",true,read);
+            regs[0x50df0]=0;regs[0x50200]=0;RyzenTimings.ChannelTimings(f,"A",true,read);Require(f.channels.Count==n);
+            regs[0x50200]=48;regs[0x50204]=0x12122410;regs[0x50208]=0x00120036;
+            regs[0x50260]=0x21060138;regs[0x50264]=192u<<22 | 256u<<11 | 480u;regs[0x50214]=uint.MaxValue;
+            RyzenTimings.ChannelTimings(f,"B",false,read);
+            Require(v("B","CL")==16 && v("B","tRP")==18 && v("B","tFAW")==32 && v("B","tWR")==24);
+            Require(v("B","tRFC")==480 && v("B","tRFC2")==256 && v("B","tRFC4")==192);
+            Require(!f.channels.Any(c=>c.device=="B" && (c.key=="tRFCsb"||c.key=="tCWL")));
+            regs[0x50260]=0x01400238;var mixed=new Frame();RyzenTimings.ChannelTimings(mixed,"A",true,read);
+            Require(!mixed.channels.Any(c=>c.key=="tRFC"||c.key=="tRFC2") && mixed.channels.Any(c=>c.key=="CL"));
+            Console.WriteLine("UMC: active chip selects, independent DDR4/DDR5 fields, rank disagreement, reset words and 16-bit tREFI OK.");
+        }
+        static void Clocks() {
+            Require(RyzenClocks.SignedImage()!=null);
+            foreach(bool zen5 in new[]{false,true}){
+                int size=zen5?0x140:0xd0;
+                var bytes=new byte[size];
+                Action<int,float> set=(i,v)=>Buffer.BlockCopy(BitConverter.GetBytes(v),0,bytes,i,4);
+                set(zen5?0x11c:0xc0,2000);set(zen5?0x12c:0xc8,1500);set(zen5?0x13c:0xcc,3000);
+                set(zen5?0xd4:0xb0,1.4f);set(zen5?0xd8:0xb4,1.125f); // VID and measured rail deliberately differ
+                bool transfer=true,shortRead=false;long version=zen5?0x621202:0x380905;int reads=0;
+                Func<string,uint,long[]> run=(op,n)=>{
+                    if(op=="ioctl_resolve_pm_table")return new[]{version,1L};
+                    if(op=="ioctl_update_pm_table")return transfer?new long[0]:null;
+                    Require(op=="ioctl_read_pm_table" && n*8==bytes.Length);++reads;
+                    var data=new long[n];Buffer.BlockCopy(bytes,0,data,0,bytes.Length);return shortRead?data.Take(data.Length-1).ToArray():data;
+                };
+                Func<Frame> poll=()=>{var f=new Frame();RyzenClocks.Sample(f,zen5?0x1au:0x19u,zen5?0x44u:0x21u,run);return f;};
+                var s=poll().channels.ToDictionary(c=>c.key,c=>c.value);
+                Require(s["FCLK"]==2000 && s["UCLK"]==1500 && s["MCLK"]==3000 && s["VSOC"]==1.125);
+                transfer=false;Require(poll().channels.Count==0 && reads==1);transfer=true;
+                shortRead=true;Require(poll().channels.Count==0);shortRead=false;
+                set(zen5?0x12c:0xc8,float.NaN);Require(poll().channels.Count==3 && !poll().channels.Any(c=>c.key=="UCLK"));
+                version=0x621201;int old=reads;Require(poll().channels.Count==0 && reads==old);
             }
-            RyzenTimings.Decode(f,"A",true,0,a,b);
-            RyzenTimings.Decode(f,"A",true,6000,uint.MaxValue,b);
-            RyzenTimings.Decode(f,"A",false,48,a,0);
-            Require(f.channels.Count==12);
-            Console.WriteLine("DDR4/DDR5 trained timings: two independent channels; inactive and failed readings omitted.");
+            Console.WriteLine("SMU: same-table clocks, SVI telemetry instead of VID, transfer failure, unknown layout and short read OK.");
+        }
+        static void Rails() {
+            var spd=new byte[1024];spd[2]=0x12;spd[3]=2;spd[198]=0x81;spd[199]=0xd2;spd[200]=0x82;
+            Require(DimmVoltage.Supported(spd));spd[200]=2;Require(!DimmVoltage.Supported(spd));
+            int original=3,setting=original,bank=1,waits=0;bool restore=true,failSecond=false;
+            Func<byte,int> read=k=>{
+                if(k==0x3c)return bank;if(k==0x3d)return 0xd2;if(k==0x30)return setting;
+                Require(k==0x31);
+                if(setting==0x93 && failSecond)throw new InvalidOperationException();
+                return setting==0x83?80:setting==0x93?82:setting==0x9b?120:-1;
+            };
+            Func<Frame,bool> poll=frame=>DimmVoltage.Sample(frame,"SPD 2 / 0x52",0x81,0xd2,read,
+                v=>{if(v==original&&!restore)return false;setting=v;return true;},()=>++waits);
+            var f=new Frame();Require(poll(f)&&setting==original&&waits==3);
+            Require(f.channels.All(c=>c.owner=="pmic5100"&&c.device=="SPD 2 / 0x52"&&c.unit=="V"));
+            Require(Math.Abs(f.channels.Single(c=>c.key=="VDD").value-1.2)<1e-6 && Math.Abs(f.channels.Single(c=>c.key=="VDDQ").value-1.23)<1e-6
+                 && Math.Abs(f.channels.Single(c=>c.key=="VPP").value-1.8)<1e-6);
+            bank=5;var denied=new Frame();Require(poll(denied)&&waits==3&&denied.channels.Count==0);
+            bank=1;failSecond=true;Require(poll(denied)&&setting==original&&denied.channels.Single().key=="VDD");
+            failSecond=false;restore=false;var failed=new Frame();Require(!poll(failed)&&failed.channels.Count==0);
+            Console.WriteLine("PMIC5100: identified DIMM, three actual ADC outputs, selector restore on exceptions, denied and ambiguous samples OK.");
+        }
+        static void IntelCpuReadings() {
+            var f=new Frame();
+            Collector.Cpu(f,1,true,SensorType.Temperature,"P-Core #1",71,true);
+            Collector.Cpu(f,1,true,SensorType.Temperature,"E-Core #1",53,true);
+            Collector.Cpu(f,0,true,SensorType.Temperature,"CPU Core",48,true);
+            Collector.Cpu(f,1,true,SensorType.Temperature,"Core Max",75,true);
+            Collector.Cpu(f,1,true,SensorType.Temperature,"P-Core #1 Distance to TjMax",29,true);
+            Collector.Cpu(f,1,true,SensorType.Power,"CPU Cores",null,true);
+            Collector.Cpu(f,1,true,SensorType.Power,"CPU Cores",18,false);
+            Collector.Cpu(f,1,true,SensorType.Power,"CPU Cores",12,true);
+            Collector.Cpu(f,1,true,SensorType.Power,"CPU Memory",0,true);
+            Collector.Cpu(f,1,false,SensorType.Temperature,"P-Core #1",90,true);
+            Require(f.channels.Count==6);
+            Require(f.channels.Single(c=>c.key=="p-core-1").value==71 && f.channels.Single(c=>c.key=="e-core-1").value==53);
+            Require(f.channels.Single(c=>c.key=="core-1").device=="0" && f.channels.Single(c=>c.key=="core-max").value==75);
+            Require(f.channels.Single(c=>c.key=="cores-power").value==12 && f.channels.Single(c=>c.key=="dram-power").value==0);
+            Console.WriteLine("Intel CPU: hybrid core temperatures, single core, core maximum and independent RAPL domains OK.");
+        }
+        static void Main(){
+            var cpu=CpuEndpoint.Capture(new byte[CpuEndpoint.Capacity-8]);
+            var json=System.Text.Encoding.UTF8.GetString(cpu.Array,cpu.Offset,cpu.Count);
+            var frame=new System.Web.Script.Serialization.JavaScriptSerializer().DeserializeObject(json) as Dictionary<string,object>;
+            var sample=frame["sample"] as Dictionary<string,object>;
+            Require(Convert.ToInt64(frame["stamp"])>0 && (sample.ContainsKey("Ok") || sample.ContainsKey("Err")));
+            Console.WriteLine("CPU monitoring: packaged native collector returned a "+(sample.ContainsKey("Ok")?"measurement":"diagnostic")+" through the service ABI.");
+            HotspotReadout();Reconnect();GpuReadings();IntelCpuReadings();
+            MemoryTimings();Clocks();Rails();
         }
     }
 }

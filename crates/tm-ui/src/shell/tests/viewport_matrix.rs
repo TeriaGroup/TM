@@ -19,6 +19,7 @@ fn all_pages_keep_the_page_caption_and_a_working_primary_control_at_supported_sc
             let mut management = crate::management::Management::offline_fixture();
             let mut perf = crate::performance::Performance::default();
             let mut settings = crate::settings::Settings::default();
+            let mut updates = crate::updates::Updates::default();
             let mut snapshots = crate::snapshots::Workbench::default();
             for page in Page::ALL {
                 shell.navigate(page);
@@ -32,7 +33,7 @@ fn all_pages_keep_the_page_caption_and_a_working_primary_control_at_supported_sc
                     ctx.begin_pass(i);
                     shell.show(&ctx, &records, 1, Default::default(), |p, ui, q| match p {
                         Page::Settings => {
-                            settings.show_filtered(ui, q);
+                            settings.show_filtered(ui, q, &mut updates);
                         }
                         Page::Performance => perf.show_filtered(ui, q),
                         Page::Snapshots => {

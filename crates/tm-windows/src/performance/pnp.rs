@@ -22,13 +22,19 @@ impl Device {
     }
 
     pub fn open(path: &[u16]) -> Option<Self> {
+        Self::with_access(path, 0)
+    }
+    pub fn open_read(path: &[u16]) -> Option<Self> {
+        Self::with_access(path, windows_sys::Win32::Foundation::GENERIC_READ)
+    }
+    fn with_access(path: &[u16], access: u32) -> Option<Self> {
         if path.last() != Some(&0) {
             return None;
         }
         let h = unsafe {
             CreateFileW(
                 path.as_ptr(),
-                0,
+                access,
                 FILE_SHARE_READ | FILE_SHARE_WRITE,
                 null(),
                 OPEN_EXISTING,

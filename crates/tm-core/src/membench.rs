@@ -7,8 +7,27 @@ use std::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
+    Speed,
     Quick,
     Extended,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Operation {
+    Read,
+    Write,
+    Copy,
+    Latency,
+}
+impl Operation {
+    pub const ALL: [Self; 4] = [Self::Read, Self::Write, Self::Copy, Self::Latency];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Read => "Чтение",
+            Self::Write => "Запись",
+            Self::Copy => "Копирование",
+            Self::Latency => "Задержка",
+        }
+    }
 }
 #[derive(Clone, Debug)]
 pub struct ResultRow {
@@ -25,6 +44,12 @@ pub enum Update {
         phase: String,
         completed: usize,
         total: usize,
+    },
+    Reading {
+        level: &'static str,
+        bytes: usize,
+        operation: Operation,
+        value: f64,
     },
     Measurement(ResultRow),
 }
@@ -212,9 +237,14 @@ pub fn run(cfg: Config, stop: &AtomicBool, mut notify: impl FnMut(Update)) -> Re
         Some(llc) if cfg.memory_bytes > llc => "ОЗУ",
         _ => "Буфер",
     };
-    levels.push((label, words));
+    // Show the selected buffer first; cache measurements are the reference levels.
+    levels.insert(0, (label, words));
     let full = cfg.mode == Mode::Extended;
-    let patterns = if full { 8 } else { 3 };
+    let patterns = match cfg.mode {
+        Mode::Speed => 0,
+        Mode::Quick => 3,
+        Mode::Extended => 8,
+    };
     let total = 1 + levels.len() * 4 + patterns + usize::from(full);
     let mut progress = 0;
     let step = |name: String, p: &mut usize, f: &mut dyn FnMut(Update)| {
@@ -266,6 +296,12 @@ pub fn run(cfg: Config, stop: &AtomicBool, mut notify: impl FnMut(Update)) -> Re
                     Ok(bytes)
                 }
             })? / 1073741824.;
+            notify(Update::Reading {
+                level: label,
+                bytes,
+                operation: Operation::ALL[kind],
+                value: rates[kind],
+            });
         }
         step(format!("{label}: задержка"), &mut progress, &mut notify);
         let count = cycle(buf, stride, stop)?;
@@ -280,13 +316,20 @@ pub fn run(cfg: Config, stop: &AtomicBool, mut notify: impl FnMut(Update)) -> Re
             black_box(pos);
             Ok(count)
         })?;
+        let latency = 1e9 / accesses;
+        notify(Update::Reading {
+            level: label,
+            bytes,
+            operation: Operation::Latency,
+            value: latency,
+        });
         notify(Update::Measurement(ResultRow {
             level: label,
             bytes,
             read: rates[0],
             write: rates[1],
             copy: rates[2],
-            latency: 1e9 / accesses,
+            latency,
         }));
     }
     for pass in 0..patterns {
@@ -349,6 +392,7 @@ mod tests {
         let mut rows = vec![];
         let mut previous = 0;
         run(config(), &stop, |e| match e {
+            Update::Reading { .. } => {}
             Update::Measurement(r) => rows.push(r),
             Update::Progress {
                 completed, total, ..
@@ -368,6 +412,42 @@ mod tests {
                 .iter()
                 .all(|v| v.is_finite() && *v > 0.)
         );
+    }
+    #[test]
+    fn speed_emits_buffer_metrics_before_cache_and_does_not_claim_integrity() {
+        let mut steps = Vec::new();
+        let mut readings = Vec::new();
+        run(
+            Config {
+                mode: Mode::Speed,
+                memory_bytes: 32768,
+                caches: [Some(4096), None, None],
+                line_bytes: 64,
+            },
+            &false.into(),
+            |e| match e {
+                Update::Progress {
+                    phase,
+                    completed,
+                    total,
+                } => steps.push((phase, completed, total)),
+                Update::Reading {
+                    level,
+                    operation,
+                    value,
+                    ..
+                } => {
+                    assert!(value.is_finite() && value > 0.);
+                    readings.push((level, operation));
+                }
+                _ => {}
+            },
+        )
+        .unwrap();
+        assert_eq!(&readings[..4], &Operation::ALL.map(|o| ("ОЗУ", o)));
+        assert_eq!(&readings[4..], &Operation::ALL.map(|o| ("L1D", o)));
+        assert_eq!(steps.last().map(|(_, n, total)| (*n, *total)), Some((9, 9)));
+        assert!(!steps.iter().any(|(name, _, _)| name.contains("Проверка")));
     }
     #[test]
     fn latency_chain_visits_every_line_once() {

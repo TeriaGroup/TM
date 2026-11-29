@@ -1,3 +1,4 @@
+mod gpu;
 mod native;
 mod placement;
 pub(crate) use native::pick_cpuz;
@@ -17,6 +18,7 @@ enum Reply {
     Switched,
     Picked(Option<String>),
     Placement(placement::Update),
+    Gpu(Box<tm_windows::details::gpu_preference::Profile>, bool),
     Chain(String, Vec<String>),
 }
 
@@ -34,6 +36,7 @@ enum Dialog {
         skip_next: bool,
     },
     Placement(Box<placement::View>),
+    Gpu(Box<gpu::View>),
     Chain(String, Vec<String>),
     Error(String),
 }
@@ -223,6 +226,7 @@ impl Dialogs {
                 self.dialog = Some(Dialog::Placement(Box::new(view)));
                 self.perform(ctx, move || request.run().map(Reply::Placement));
             }
+            Action::GpuPreference(key) => self.perform(ctx, move || gpu::Request::Load(key).run()),
             Action::Location(key) => self.perform(ctx, move || {
                 actions::location(key).map(|()| Reply::Complete)
             }),
@@ -270,6 +274,8 @@ impl Dialogs {
     fn failed(&mut self, e: io::Error) {
         if let Some(Dialog::Placement(view)) = &mut self.dialog {
             view.failed(e);
+        } else if let Some(Dialog::Gpu(view)) = &mut self.dialog {
+            view.failed(e);
         } else if let Some(Dialog::Run { focus, .. }) = &mut self.dialog {
             *focus = true;
             if e.raw_os_error() != Some(1223) {
@@ -299,6 +305,10 @@ impl Dialogs {
                 self.dialog = None;
                 self.run_error = None;
                 return true;
+            }
+            Ok(Reply::Gpu(profile, saved)) => {
+                self.dialog = Some(Dialog::Gpu(Box::new(gpu::View::new(*profile, saved))));
+                return saved;
             }
             Ok(Reply::Picked(result)) => {
                 if let Some(Dialog::Run { command, focus, .. }) = &mut self.dialog {
@@ -336,7 +346,7 @@ impl Dialogs {
         let mut choice = Choice::Keep;
         let kind = std::mem::discriminant(&dialog);
         let response = Modal::new(Id::new(("process-command-dialog", kind))).show(ctx, |ui| {
-            let max_width = if matches!(dialog, Dialog::Placement(_)) {
+            let max_width = if matches!(dialog, Dialog::Placement(_) | Dialog::Gpu(_)) {
                 550.
             } else {
                 410.
@@ -420,6 +430,7 @@ impl Dialogs {
                         });
                     }
                     Dialog::Placement(view) => choice = view.show(ui, height),
+                    Dialog::Gpu(view) => choice = view.show(ui),
                     Dialog::Chain(name, lines) => {
                         ui.heading("Анализ цепочки ожидания");
                         ui.label(name.as_str());
@@ -497,6 +508,10 @@ impl Dialogs {
                 self.dialog = Some(dialog);
                 self.perform(ctx, move || request.run().map(Reply::Placement))
             }
+            Choice::Gpu(request) => {
+                self.dialog = Some(dialog);
+                self.perform(ctx, move || request.run())
+            }
         }
         refresh
     }
@@ -509,4 +524,5 @@ enum Choice {
     Run(String, bool),
     Confirm(Action, bool),
     Placement(placement::Request),
+    Gpu(gpu::Request),
 }

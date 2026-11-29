@@ -1,20 +1,9 @@
 //! Entry policy for the installed GUI. The shell alias and hotkey are owned by MSI.
 use std::{
-    ffi::{OsStr, OsString},
+    ffi::OsString,
     io,
-    os::windows::ffi::{OsStrExt, OsStringExt},
+    os::windows::ffi::OsStringExt,
     path::{Path, PathBuf},
-    ptr,
-};
-use windows_sys::Win32::{
-    Foundation::ERROR_CANCELLED,
-    System::Com::{
-        COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
-    },
-    UI::{
-        Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW},
-        WindowsAndMessaging::SW_SHOWNORMAL,
-    },
 };
 
 pub(crate) fn program_files() -> Option<PathBuf> {
@@ -42,85 +31,18 @@ fn installed_target(current: &Path, program_files: &Path) -> io::Result<Option<P
         .then(|| program_files.join(DESKTOP)))
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub enum GuiStart {
-    Here,
-    Relaunched,
-    Cancelled,
+/// The resolved executable must be the installed image under the protected Program Files directory.
+pub fn installed_gui() -> io::Result<Option<PathBuf>> {
+    let Some(root) = program_files() else {
+        return Ok(None);
+    };
+    installed_target(&std::env::current_exe()?, &root)
 }
 
-fn route(
-    admin: bool,
-    target: impl FnOnce() -> io::Result<Option<PathBuf>>,
-    ask: impl FnOnce(&Path) -> io::Result<()>,
-) -> io::Result<GuiStart> {
-    if admin {
-        return Ok(GuiStart::Here);
-    }
-    let Some(target) = target()? else {
-        return Ok(GuiStart::Here);
-    };
-    match ask(&target) {
-        Ok(()) => Ok(GuiStart::Relaunched),
-        Err(e) if e.raw_os_error() == Some(ERROR_CANCELLED as i32) => Ok(GuiStart::Cancelled),
-        Err(e) => Err(e),
-    }
-}
-
-/// Called after read-only command-line modes and before claiming a window or loading user settings.
-pub fn start_gui(already_admin: bool) -> io::Result<GuiStart> {
-    route(
-        already_admin,
-        || {
-            let Some(root) = program_files() else {
-                return Ok(None);
-            };
-            installed_target(&std::env::current_exe()?, &root)
-        },
-        request_admin,
-    )
-}
-
-fn request_admin(target: &Path) -> io::Result<()> {
-    fn wide(s: &OsStr) -> Vec<u16> {
-        s.encode_wide().chain(Some(0)).collect()
-    }
-    let file = wide(target.as_os_str());
-    let dir = wide(
-        target
-            .parent()
-            .ok_or_else(|| io::Error::other("Нет каталога установленного TM."))?
-            .as_os_str(),
-    );
-    // STA is recommended for shell verbs. This entry runs before the GUI initialises COM.
-    let hr = unsafe {
-        CoInitializeEx(
-            ptr::null(),
-            (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
-        )
-    };
-    if hr < 0 {
-        return Err(io::Error::other(format!(
-            "Не удалось инициализировать оболочку Windows: {hr:#x}."
-        )));
-    }
-    let mut info = SHELLEXECUTEINFOW {
-        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
-        fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
-        lpVerb: windows_sys::core::w!("runas"),
-        lpFile: file.as_ptr(),
-        lpDirectory: dir.as_ptr(),
-        nShow: SW_SHOWNORMAL,
-        ..Default::default()
-    };
-    // No arguments from the initial process; only Windows can grant the new token.
-    let result = if unsafe { ShellExecuteExW(&mut info) } != 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
-    };
-    unsafe { CoUninitialize() };
-    result
+pub fn setup_version(path: &Path) -> Option<String> {
+    let (filename, version) =
+        crate::details::version_fields(path.to_str()?, "OriginalFilename", "ProductVersion");
+    (filename == "TM-Setup.exe" && !version.is_empty()).then_some(version)
 }
 
 #[cfg(test)]
@@ -142,35 +64,5 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(installed_match.as_ref(), Some(&installed));
         assert_eq!(portable_match, None);
-    }
-    #[test]
-    fn relaunch_is_once_and_cancellation_or_denial_never_falls_back_to_another_gui() {
-        assert_eq!(
-            route(true, || panic!(), |_| panic!()).unwrap(),
-            GuiStart::Here
-        );
-        assert_eq!(
-            route(false, || Ok(None), |_| panic!()).unwrap(),
-            GuiStart::Here
-        );
-        let target = || Ok(Some(PathBuf::from(r"C:\Program Files").join(DESKTOP)));
-        assert_eq!(
-            route(false, target, |p| {
-                assert!(p.ends_with(DESKTOP));
-                Ok(())
-            })
-            .unwrap(),
-            GuiStart::Relaunched
-        );
-        assert_eq!(
-            route(false, target, |_| Err(io::Error::from_raw_os_error(1223))).unwrap(),
-            GuiStart::Cancelled
-        );
-        assert_eq!(
-            route(false, target, |_| Err(io::Error::from_raw_os_error(5)))
-                .unwrap_err()
-                .raw_os_error(),
-            Some(5)
-        );
     }
 }

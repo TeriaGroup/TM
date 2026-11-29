@@ -4,6 +4,7 @@ pub mod details;
 pub mod installation;
 pub mod management;
 pub mod performance;
+mod publication;
 pub(crate) fn format_file_time(ticks: u64, local: bool) -> Option<String> {
     use windows_sys::Win32::{
         Foundation::{FILETIME, SYSTEMTIME},
