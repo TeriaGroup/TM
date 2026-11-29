@@ -129,11 +129,15 @@ pub struct Collector {
     versions: HashMap<String, (String, String)>,
     disk: Option<disks::DiskSampler>,
     network: Option<network::Network>,
+    inspect_paging: bool,
     started: bool,
     last: Option<Instant>,
 }
 
 impl Collector {
+    pub fn inspect_paging(&mut self, enabled: bool) {
+        self.inspect_paging = enabled;
+    }
     pub fn sample_with_paging(
         &mut self,
         snapshot: &mut crate::performance::Snapshot,
@@ -144,9 +148,33 @@ impl Collector {
                 r.graphics.clone_from(a);
             }
         }
+        snapshot.paging.processes = rows
+            .iter()
+            .map(|r| crate::performance::paging::ProcessMemory {
+                name: r.name.clone(),
+                key: r.key,
+                commit: r.extra.private_commit(),
+                private_ws: r.extra.private_working_set,
+                page_io: None,
+            })
+            .collect();
         if let Some(s) = &mut self.disk {
             s.page_rates(&mut snapshot.paging);
         }
+        if self.inspect_paging
+            && snapshot.paging.io == crate::performance::paging::IoStatus::Unavailable
+        {
+            disks::publication::sample(&mut snapshot.paging);
+        }
+        snapshot.paging.processes.sort_unstable_by(|a, b| {
+            let io = |p: &crate::performance::paging::ProcessMemory| {
+                p.page_io.map_or(0., |r| r.read + r.write)
+            };
+            io(b)
+                .total_cmp(&io(a))
+                .then(b.commit.cmp(&a.commit))
+                .then(a.key.pid.cmp(&b.key.pid))
+        });
         if let Some(r) = snapshot.resources.iter_mut().find(|r| r.key == "ram") {
             let rates = snapshot.paging.rates();
             for s in &mut r.series {
@@ -157,16 +185,6 @@ impl Collector {
                 }
             }
         }
-        let mut ranked: Vec<_> = rows
-            .iter()
-            .filter_map(|r| Some((r.extra.private_commit()?, r)))
-            .collect();
-        ranked.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.key.pid.cmp(&b.1.key.pid)));
-        snapshot.paging.top_commit = ranked
-            .into_iter()
-            .take(5)
-            .map(|(n, r)| (r.name.clone(), r.key.pid, n))
-            .collect();
         Ok(rows)
     }
     pub fn sample(&mut self) -> io::Result<Vec<Record>> {

@@ -114,10 +114,21 @@ fn legacy(f: &Frame, id: &str) -> DieSample {
     }
     d
 }
-pub(super) fn apply(rs: &mut [Resource], f: &Frame, now: u64) {
+pub(super) fn eligible(r: &Resource) -> bool {
+    r.kind == Kind::Gpu && !r.diagnostics.linked_gpu && r.diagnostics.vendor == Some(0x10de)
+}
+pub(super) fn needs_sample(r: &Resource) -> bool {
+    eligible(r)
+        && r.diagnostics.die_probe.as_ref().is_none_or(|d| {
+            // Keep a current board response (including "no primary") and readings
+            // from pre-timestamp publishers together rather than mixing two polls.
+            d.sampled_ms.is_none() && d.maximum().is_none()
+        })
+}
+pub(super) fn apply_to(rs: &mut [Resource], f: &Frame, now: u64, accepts: fn(&Resource) -> bool) {
     for i in 0..rs.len() {
         let r = &rs[i];
-        if r.kind != Kind::Gpu || r.diagnostics.linked_gpu || r.diagnostics.vendor != Some(0x10de) {
+        if !accepts(r) {
             continue;
         }
         let id = r.diagnostics.pnp.as_deref();
@@ -228,7 +239,7 @@ mod tests {
         rs[0]
             .diagnostics
             .sensor("gpu-hotspot", "native", Unit::Celsius, 0., "native");
-        apply(&mut rs, &f, 20_002);
+        apply_to(&mut rs, &f, 20_002, eligible);
         let d = &rs[0].diagnostics;
         assert_eq!(
             d.get("gpu-hotspot").map(|s| (s.series.value, s.source)),
@@ -237,7 +248,7 @@ mod tests {
         assert_eq!(d.die_probe.as_ref().unwrap().points_c[0], Some(60.5));
         assert_eq!(d.get("gpu-die-max").unwrap().series.value, Some(65.0));
         let mut duplicate = [gpu("A"), gpu("B")];
-        apply(&mut duplicate, &f, 20_002);
+        apply_to(&mut duplicate, &f, 20_002, eligible);
         assert!(
             duplicate
                 .iter()

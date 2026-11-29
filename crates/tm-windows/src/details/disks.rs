@@ -1,6 +1,7 @@
 //! Physical-disk read/write completions. The completion header may belong to a
 //! system thread; only the payload's issuing TID is used for attribution.
 mod page_io;
+pub(super) mod publication;
 use super::activity::Counts;
 use crate::performance::paging::Paging;
 use ferrisetw::{
@@ -65,6 +66,7 @@ fn add(values: &mut HashMap<u32, Transfers>, id: u32, transfer: Transfers) -> bo
 #[derive(Default)]
 struct Events {
     paging: page_io::PageIo,
+    page_threads: HashMap<u32, Transfers>,
     // A Start or DCStart event relates a thread to its owning process. Older
     // events are resolved separately if the TID was later recycled.
     threads: HashMap<u32, (u32, u64)>,
@@ -72,6 +74,28 @@ struct Events {
 }
 
 impl Events {
+    fn page_transfer(&mut self, op: u8, object: usize, size: u32, issuer: Option<(u32, u64)>) {
+        if !self.paging.transfer(op, object, size) {
+            return;
+        }
+        if let Some((tid, first)) = issuer.filter(|&(t, _)| t != 0 && t != u32::MAX) {
+            let counts = if op == 10 {
+                Counts {
+                    read: size.into(),
+                    reads: 1,
+                    ..Default::default()
+                }
+            } else {
+                Counts {
+                    write: size.into(),
+                    writes: 1,
+                    ..Default::default()
+                }
+            };
+            // Unresolvable or excess issuers remain in the file totals only.
+            add(&mut self.page_threads, tid, Transfers { first, counts });
+        }
+    }
     fn thread(&mut self, opcode: u8, tid: u32, pid: u32, time: u64) {
         match opcode {
             1 | 3 if tid != 0 && pid != 0 => {
@@ -178,6 +202,9 @@ pub(super) struct DiskSampler {
 
 impl DiskSampler {
     pub(super) fn start(paging: Option<&Paging>) -> Option<Self> {
+        Self::start_trace(paging, false)
+    }
+    fn start_trace(paging: Option<&Paging>, page_only: bool) -> Option<Self> {
         let events = Arc::new(Mutex::new(Events::default()));
         if let Some(p) = paging {
             events.lock().ok()?.paging.watch(p);
@@ -196,9 +223,20 @@ impl DiskSampler {
                         let object = p.try_parse::<Pointer>("FileObject");
                         if let Ok(mut events) = disk_events.lock() {
                             if let Ok(object) = object {
-                                events.paging.transfer(op, *object, size);
+                                events.page_transfer(
+                                    op,
+                                    *object,
+                                    size,
+                                    tid.as_ref()
+                                        .ok()
+                                        .copied()
+                                        .zip(u64::try_from(r.raw_timestamp()).ok()),
+                                );
                             } else {
                                 events.paging.bad_event();
+                            }
+                            if page_only {
+                                return;
                             }
                             if let (Ok(tid), Ok(stamp)) = (tid, u64::try_from(r.raw_timestamp())) {
                                 events.disk(op, tid, stamp, size);
@@ -279,13 +317,16 @@ impl DiskSampler {
         static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let id = SEQUENCE.fetch_add(1, Ordering::Relaxed);
         let name = format!("TaskManager-Disk-{}-{stamp}-{id}", std::process::id());
-        let (trace, handle) = match KernelTrace::new()
+        let trace = KernelTrace::new()
             .named(name.clone())
             .enable(disk)
-            .enable(files)
-            .enable(threads)
-            .start()
-        {
+            .enable(files);
+        let trace = if page_only {
+            trace
+        } else {
+            trace.enable(threads)
+        };
+        let (trace, handle) = match trace.start() {
             Ok(value) => value,
             Err(TraceError::EtwNativeError(EvntraceNativeError::AlreadyExist)) => return None,
             Err(_) => {
@@ -321,7 +362,10 @@ impl DiskSampler {
     }
     pub fn watch(&mut self, p: &Paging) {
         if let Ok(mut state) = self.events.lock() {
-            self.refresh_names |= state.paging.watch(p);
+            if state.paging.watch(p) {
+                self.refresh_names = true;
+                state.page_threads.clear();
+            }
         }
     }
     pub fn page_rates(&mut self, p: &mut Paging) {
@@ -334,8 +378,32 @@ impl DiskSampler {
         let loss = stats.map(|(_, v)| v);
         let continuous = loss.is_some() && (self.last_loss == loss || dt.is_none());
         self.last_loss = loss;
-        if let Ok(mut state) = self.events.lock() {
+        let by_thread = if let Ok(mut state) = self.events.lock() {
             state.paging.finish(p, dt, continuous);
+            std::mem::take(&mut state.page_threads)
+        } else {
+            return;
+        };
+        if p.io == crate::performance::paging::IoStatus::Live
+            && let Some(dt) = dt
+        {
+            let by_pid = page_issuers(by_thread, owner);
+            for process in &mut p.processes {
+                if let Some(t) = by_pid.get(&process.key.pid)
+                    && process
+                        .key
+                        .created_at
+                        .is_some_and(|created| created <= t.first)
+                {
+                    let sec = dt.as_secs_f64();
+                    process.page_io = Some(crate::performance::paging::FileRate {
+                        read: t.counts.read as f64 / sec,
+                        write: t.counts.write as f64 / sec,
+                        read_ops: t.counts.reads as f64 / sec,
+                        write_ops: t.counts.writes as f64 / sec,
+                    });
+                }
+            }
         }
         self.refresh_names |= p.io == crate::performance::paging::IoStatus::Incomplete;
         if let Some((handle, _)) = stats
@@ -409,6 +477,19 @@ impl DiskSampler {
     }
 }
 
+fn page_issuers(
+    by_thread: HashMap<u32, Transfers>,
+    resolve: impl Fn(u32, u64) -> Option<u32>,
+) -> HashMap<u32, Transfers> {
+    let mut by_pid = HashMap::new();
+    for (tid, t) in by_thread {
+        if let Some(pid) = resolve(tid, t.first) {
+            add(&mut by_pid, pid, t);
+        }
+    }
+    by_pid
+}
+
 impl Drop for DiskSampler {
     fn drop(&mut self) {
         drop(self.trace.take());
@@ -421,6 +502,39 @@ impl Drop for DiskSampler {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn paging_counts_only_bound_files_and_verified_initiators() {
+        use crate::performance::paging::PageFile;
+        let mut p = Paging {
+            files: Some(vec![PageFile {
+                path: r"C:\pagefile.sys".into(),
+                nt_path: None,
+                disks: None,
+                policy: None,
+                size: 65536,
+                used: 8192,
+                peak: 8192,
+                rate: None,
+            }]),
+            ..Default::default()
+        };
+        let mut e = Events::default();
+        e.paging.watch(&p);
+        e.paging.name(32, 10, r"C:\pagefile.sys");
+        e.paging.finish(&mut p, None, true);
+        e.page_transfer(10, 10, 4096, Some((3, 100)));
+        e.page_transfer(11, 10, 8192, None); // system total only
+        e.page_transfer(10, 10, 4096, Some((4, 102))); // TID no longer verifiable
+        e.page_transfer(11, 11, 9999, Some((3, 100))); // unrelated file
+        e.paging.finish(&mut p, Some(Duration::from_secs(1)), true);
+        let owners = page_issuers(e.page_threads, |tid, time| {
+            (tid == 3 && time == 100).then_some(20)
+        });
+        assert_eq!(owners.len(), 1);
+        assert_eq!(owners[&20].counts.bytes(), 4096);
+        assert_eq!(p.rates().unwrap().read, 8192.);
+        assert_eq!(p.rates().unwrap().write, 8192.);
+    }
     #[test]
     fn accepts_only_completed_reads_and_writes_and_uses_the_issuing_thread() {
         let mut e = Events::default();

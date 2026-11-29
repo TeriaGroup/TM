@@ -52,12 +52,16 @@ struct Frame {
     memory_sample_ms: Option<u64>,
 }
 fn parse(bytes: &[u8], at: u64) -> Option<Frame> {
+    decode(bytes, at).filter(|f| at - f.stamp <= 10_000)
+}
+fn decode(bytes: &[u8], at: u64) -> Option<Frame> {
     if bytes.len() > CAP - 8 {
         return None;
     }
     let f: Frame = serde_json::from_slice(bytes).ok()?;
     (f.version == 1
-        && at.checked_sub(f.stamp)? <= 10_000
+        && f.stamp != 0
+        && f.stamp <= at
         && f.channels.len() <= 384
         && f.spd.len() <= 32
         && f.nvidia_probed.len() <= 32
@@ -148,10 +152,7 @@ impl Reader {
             gpu_status
         };
         for r in resources.iter_mut() {
-            if r.kind == Kind::Gpu
-                && !r.diagnostics.linked_gpu
-                && r.diagnostics.vendor == Some(0x10de)
-            {
+            if die::eligible(r) {
                 r.diagnostics.gpu_thermal_note = if global {
                     "Расширенные термодатчики NVIDIA: ожидается свежий снимок службы."
                 } else {
@@ -163,29 +164,71 @@ impl Reader {
             } else if global {
                 "Ожидание снимка службы датчиков TM."
             } else {
-                "Служба датчиков TM не запущена. В переносимом режиме доступны датчики пользовательского сеанса."
+                "Нет связи со службой датчиков TM. В переносимом режиме доступны датчики пользовательского сеанса."
             };
+            if r.kind == Kind::Memory && !global {
+                r.diagnostics.spd_state =
+                    "Профили SPD считывает служба TMHardwareSensors из установщика TM.";
+            }
         }
-        if let Some(f) = global
-            .then(|| snapshot(GLOBAL))
-            .flatten()
-            .and_then(|(_, b)| parse(&b, t))
-            .filter(|f| f.mode != "user")
-        {
-            self.service_frame(resources, f, t);
-        }
+        self.service_publications(resources, GLOBAL, global);
         if let Some(f) = desktop {
             for c in f.channels.into_iter().filter(|c| c.owner == "gpu") {
                 apply(resources, c, 0, t);
             }
         }
     }
-    fn service_frame(&mut self, resources: &mut [Resource], f: Frame, t: u64) {
-        // Opening the CPU/SPD Computer may fail while the independent NVIDIA module works.
-        let nvidia = matches!(f.mode.as_str(), "driver" | "unavailable")
-            && f.nvidia.as_deref() == Some("ready");
-        die::apply(resources, &f, t);
-        ram::publish(resources, &f, t);
+    fn service_publications(
+        &mut self,
+        resources: &mut [Resource],
+        name: &str,
+        general_online: bool,
+    ) {
+        if let Some((_, bytes)) = general_online.then(|| snapshot(name)).flatten() {
+            self.general_publication(resources, &bytes, now());
+        }
+        // The general poll can stall while the dedicated GPU endpoint is still
+        // measuring. Request its next sample without waiting on the monitor thread.
+        if resources.iter().any(die::needs_sample) {
+            let hotspot = format!("{name}.Hotspot");
+            if request(&hotspot).is_ok()
+                && let Some((_, bytes)) = snapshot(&hotspot)
+            {
+                let at = now();
+                if let Some(f) = parse(&bytes, at).filter(|f| f.mode != "user") {
+                    die::apply_to(resources, &f, at, die::needs_sample);
+                }
+            }
+        }
+        let controller = format!("{name}.Controller");
+        if request(&controller).is_ok()
+            && let Some((_, bytes)) = snapshot(&controller)
+            && let Some(f) = parse(&bytes, now()).filter(|f| f.mode == "driver")
+        {
+            ram::controller(resources, &f, now());
+        }
+    }
+    fn general_publication(&mut self, resources: &mut [Resource], bytes: &[u8], t: u64) {
+        let Some(f) = decode(bytes, t).filter(|f| f.mode != "user") else {
+            return;
+        };
+        if t - f.stamp <= 10_000 {
+            self.service_frame(resources, f, t);
+        } else {
+            ram::publish(resources, &f, t);
+            self.inventory(&f);
+            for r in resources.iter_mut().filter(|r| r.kind == Kind::Memory) {
+                r.diagnostics.collector =
+                    "Общий опрос датчиков не обновляется. Проверьте службу TMHardwareSensors.";
+                r.diagnostics.spd = self.modules.clone();
+                r.diagnostics.spd_state = "Служба не вернула свежую инвентаризацию SPD.";
+                r.diagnostics.firmware_at_ms = (f.inventory_stamp > 0
+                    && f.inventory_stamp <= f.stamp)
+                    .then_some(f.inventory_stamp);
+            }
+        }
+    }
+    fn inventory(&mut self, f: &Frame) {
         if f.spd != self.last {
             self.modules = f
                 .spd
@@ -206,8 +249,16 @@ impl Reader {
                     spd::decode(&d.slot, &b)
                 })
                 .collect();
-            self.last = f.spd;
+            self.last.clone_from(&f.spd);
         }
+    }
+    fn service_frame(&mut self, resources: &mut [Resource], f: Frame, t: u64) {
+        // Opening the CPU/SPD Computer may fail while the independent NVIDIA module works.
+        let nvidia = matches!(f.mode.as_str(), "driver" | "unavailable")
+            && f.nvidia.as_deref() == Some("ready");
+        die::apply_to(resources, &f, t, die::eligible);
+        ram::publish(resources, &f, t);
+        self.inventory(&f);
         for r in resources
             .iter_mut()
             .filter(|r| matches!(r.kind, Kind::Memory | Kind::Cpu))

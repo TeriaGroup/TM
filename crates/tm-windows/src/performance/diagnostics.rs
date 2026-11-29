@@ -6,6 +6,11 @@ pub struct Sensor {
     pub series: Series,
     pub source: &'static str,
 }
+#[derive(Clone, Debug)]
+pub struct MemoryReading {
+    pub sampled_ms: u64,
+    pub sensors: Vec<Sensor>,
+}
 /// Device-reported temperature instance. Zero is the drive-level reading;
 /// positive indices identify individual sensors and are never renumbered.
 pub type DiskTemperatures = BTreeMap<u16, DiskTemperature>;
@@ -50,6 +55,8 @@ pub struct Diagnostics {
     pub(super) die_probe: Option<super::hotspot::DieSample>,
     pub spd_state: &'static str,
     pub memory_live_until: Option<Instant>,
+    pub controller_live_until: Option<Instant>,
+    pub last_memory: Option<MemoryReading>,
     pub firmware_at_ms: Option<u64>,
     pub smart: Option<Arc<Smart>>,
     pub smart_note: Option<&'static str>,

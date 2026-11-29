@@ -88,9 +88,10 @@ impl Bench {
         match std::thread::Builder::new()
             .name("memory-cache-test".into())
             .spawn(move || {
-                let result = benchmark::run_on(
+                let result = benchmark::run_threaded(
                     settings.mode,
                     settings.mib,
+                    settings.threads,
                     preferred,
                     &token,
                     |cpu| {
@@ -175,6 +176,17 @@ impl Bench {
         let available = self.available.and_then(|(_, v)| v);
         let placement_cache = self.current.as_ref().and_then(|t| t.largest_cache);
         ui.add_enabled_ui(idle, |ui| {
+            let available_threads = benchmark::parallelism();
+            ui.horizontal_wrapped(|ui| {
+                ui.strong("Потоки");
+                tm_fluent::tab(ui, &mut self.settings.threads, 1, "Однопоточный");
+                ui.add_enabled_ui(available_threads > 1, |ui| {
+                    tm_fluent::tab(ui, &mut self.settings.threads, available_threads.max(2), &format!("Многопоточный · {available_threads}"));
+                });
+            });
+            ui.weak(if self.settings.threads > 1 {
+                "Потоки делят один буфер. Скорость суммарная, задержка — на одно обращение под нагрузкой."
+            } else {"Измерение на одном рабочем потоке."});
             ui.horizontal_wrapped(|ui| {
                 for mode in [Mode::Speed, Mode::Quick, Mode::Extended] {
                     tm_fluent::tab(ui, &mut self.settings.mode, mode, title(mode));
@@ -306,6 +318,7 @@ impl Bench {
             }
             results(ui, t, self.reference());
         }
+        self.compare_threads(ui);
         if !self.history.is_empty() {
             egui::CollapsingHeader::new(format!(
                 "Предыдущие успешные замеры ({})",
@@ -327,10 +340,50 @@ impl Bench {
             });
         }
         egui::CollapsingHeader::new("Как сравнивать результаты").show(ui,|ui|{
-            ui.label("Один рабочий поток, медиана после прогрева. При повторе TM старается использовать тот же логический ЦП. Сравниваются основной буфер, режим, размер и привязка; фоновые программы могут влиять на результат.");
+            ui.label("Результат — медиана после прогрева. TM сравнивает прогоны с тем же числом потоков, размером буфера и режимом. В однопоточном тесте учитывается привязка к логическому ЦП.");
             ui.label("Чтение, запись и копирование: больше — быстрее. Копирование считает полезные байты один раз. Задержка: меньше — быстрее; это время одного зависимого обращения к случайной кэш-линии.");
-            ui.label("Наборы L1D/L2/L3 занимают ¾ кэша выбранного ядра. «ОЗУ» означает буфер больше последнего известного кэша; «Буфер» может помещаться в кэше. Проверка данных относится только к выделенному буферу.");
+            ui.label("Наборы L1D/L2/L3 занимают ¾ объёма соответствующего кэша опорного ЦП. В многопоточном режиме это общий размер набора; Windows распределяет потоки по ядрам. Проверка целостности проходит отдельно после измерения скорости.");
         });
+    }
+    fn compare_threads(&self, ui: &mut Ui) {
+        let trials = self.current.iter().chain(&self.history).filter(|t| {
+            t.completed()
+                && t.settings.mode == self.settings.mode
+                && t.settings.mib == self.settings.mib
+        });
+        let single = trials.clone().find(|t| t.settings.threads == 1);
+        let multi = trials.clone().find(|t| t.settings.threads > 1);
+        let (Some(single), Some(multi)) = (single, multi) else {
+            return;
+        };
+        let (Some(a), Some(b)) = (single.buffer(), multi.buffer()) else {
+            return;
+        };
+        ui.separator();
+        ui.strong(format!(
+            "Один и несколько потоков · {} МиБ",
+            self.settings.mib
+        ));
+        ui.weak("Последние завершённые тесты в выбранном режиме. В обоих случаях указан общий размер буфера.");
+        egui::Grid::new("bench-compare-threads")
+            .striped(true)
+            .show(ui, |ui| {
+                ui.label("Операция");
+                ui.strong(format!("1 поток · №{}", single.id));
+                ui.strong(format!("{} пот. · №{}", multi.settings.threads, multi.id));
+                ui.end_row();
+                for op in Operation::ALL {
+                    let unit = if op == Operation::Latency {
+                        "нс"
+                    } else {
+                        "ГиБ/с"
+                    };
+                    ui.label(format!("{}, {unit}", op.label()));
+                    ui.monospace(a.value(op));
+                    ui.monospace(b.value(op));
+                    ui.end_row();
+                }
+            });
     }
 }
 fn results(ui: &mut Ui, t: &Trial, previous: Option<&Trial>) {

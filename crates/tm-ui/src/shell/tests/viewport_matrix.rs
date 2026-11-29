@@ -33,7 +33,7 @@ fn all_pages_keep_the_page_caption_and_a_working_primary_control_at_supported_sc
                     ctx.begin_pass(i);
                     shell.show(&ctx, &records, 1, Default::default(), |p, ui, q| match p {
                         Page::Settings => {
-                            settings.show_filtered(ui, q, &mut updates);
+                            settings.show_filtered(ui, q, &mut updates).unwrap();
                         }
                         Page::Performance => perf.show_filtered(ui, q),
                         Page::Snapshots => {

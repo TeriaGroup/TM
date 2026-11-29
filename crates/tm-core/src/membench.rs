@@ -1,4 +1,5 @@
-//! Single-worker, in-process memory/cache measurement. No work occurs until explicitly started.
+//! In-process memory/cache measurement. No work occurs until explicitly started.
+mod parallel;
 use std::{
     hint::black_box,
     sync::atomic::{AtomicBool, Ordering},
@@ -57,6 +58,7 @@ pub enum Update {
 pub enum Failure {
     Cancelled,
     Memory,
+    Worker,
     Corrupt {
         offset: usize,
         expected: u64,
@@ -67,6 +69,7 @@ impl std::fmt::Display for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Cancelled => write!(f, "Тест остановлен"),
+            Self::Worker => write!(f, "Не удалось запустить или завершить рабочий поток теста"),
             Self::Memory => write!(
                 f,
                 "Не удалось выделить запрошенный буфер из доступной памяти"
@@ -218,9 +221,17 @@ fn measured(
     Ok(rates[repeats / 2])
 }
 /// Bandwidth counts useful bytes (copy counts its payload once). Latency is ns / dependent access.
-pub fn run(cfg: Config, stop: &AtomicBool, mut notify: impl FnMut(Update)) -> Result<(), Failure> {
+pub fn run(cfg: Config, stop: &AtomicBool, notify: impl FnMut(Update)) -> Result<(), Failure> {
+    run_with_threads(cfg, 1, stop, notify)
+}
+pub fn run_with_threads(
+    cfg: Config,
+    threads: usize,
+    stop: &AtomicBool,
+    mut notify: impl FnMut(Update),
+) -> Result<(), Failure> {
     running(stop)?;
-    if !(4096..=1024 * 1024 * 1024).contains(&cfg.memory_bytes) {
+    if !(4096..=1024 * 1024 * 1024).contains(&cfg.memory_bytes) || !(1..=64).contains(&threads) {
         return Err(Failure::Memory);
     }
     let words = cfg.memory_bytes / 8;
@@ -233,8 +244,12 @@ pub fn run(cfg: Config, stop: &AtomicBool, mut notify: impl FnMut(Update)) -> Re
             levels.push((label, (n / 4 * 3 / 8 / stride) * stride));
         }
     }
+    levels.retain(|(_, n)| *n >= stride * threads);
+    if words < stride * threads {
+        return Err(Failure::Memory);
+    }
     let label = match cfg.caches.into_iter().flatten().filter(|n| *n > 0).max() {
-        Some(llc) if cfg.memory_bytes > llc => "ОЗУ",
+        Some(llc) if threads == 1 && cfg.memory_bytes > llc => "ОЗУ",
         _ => "Буфер",
     };
     // Show the selected buffer first; cache measurements are the reference levels.
@@ -265,71 +280,39 @@ pub fn run(cfg: Config, stop: &AtomicBool, mut notify: impl FnMut(Update)) -> Re
     for (label, n) in levels {
         let buf = &mut data[..n];
         let bytes = n * 8;
-        let mut rates = [0.; 3];
-        for (kind, title) in ["чтение", "запись", "копирование"].into_iter().enumerate()
-        {
-            step(format!("{label}: {title}"), &mut progress, &mut notify);
-            rates[kind] = measured(stop, repeats, interval, || {
-                if kind == 2 {
-                    let (a, b) = buf.split_at_mut(n / 2);
-                    for (src, dst) in a.chunks(CHUNK).zip(b.chunks_mut(CHUNK)) {
-                        running(stop)?;
-                        dst[..src.len()].copy_from_slice(src);
-                    }
-                    black_box(b);
-                    Ok(n / 2 * 8)
-                } else {
-                    for chunk in buf.chunks_mut(CHUNK) {
-                        running(stop)?;
-                        if kind == 0 {
-                            black_box(
-                                black_box(&*chunk)
-                                    .iter()
-                                    .copied()
-                                    .fold(0u64, u64::wrapping_add),
-                            );
-                        } else {
-                            chunk.fill(black_box(0x6765a1e5));
-                            black_box(&*chunk);
-                        }
-                    }
-                    Ok(bytes)
-                }
-            })? / 1073741824.;
+        let mut rates = [0.; 4];
+        for op in Operation::ALL {
+            step(
+                format!("{label}: {}", op.label()),
+                &mut progress,
+                &mut notify,
+            );
+            let rate = if threads == 1 {
+                let mut pass = parallel::kernel(buf, op, stride, stop)?;
+                measured(stop, repeats, interval, &mut pass)?
+            } else {
+                parallel::rate(buf, op, threads, stride, stop, repeats, interval)?
+            };
+            let value = if op == Operation::Latency {
+                1e9 / rate
+            } else {
+                rate / 1073741824.
+            };
+            rates[op as usize] = value;
             notify(Update::Reading {
                 level: label,
                 bytes,
-                operation: Operation::ALL[kind],
-                value: rates[kind],
+                operation: op,
+                value,
             });
         }
-        step(format!("{label}: задержка"), &mut progress, &mut notify);
-        let count = cycle(buf, stride, stop)?;
-        let mut pos = 0;
-        let accesses = measured(stop, repeats, interval, || {
-            for i in 0..count {
-                if i % 2048 == 0 {
-                    running(stop)?
-                }
-                pos = buf[pos * stride] as usize;
-            }
-            black_box(pos);
-            Ok(count)
-        })?;
-        let latency = 1e9 / accesses;
-        notify(Update::Reading {
-            level: label,
-            bytes,
-            operation: Operation::Latency,
-            value: latency,
-        });
         notify(Update::Measurement(ResultRow {
             level: label,
             bytes,
             read: rates[0],
             write: rates[1],
             copy: rates[2],
-            latency,
+            latency: rates[3],
         }));
     }
     for pass in 0..patterns {
@@ -365,6 +348,36 @@ pub fn run(cfg: Config, stop: &AtomicBool, mut notify: impl FnMut(Update)) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn parallel_lanes_measure_one_total_buffer_and_stop_between_operations() {
+        let cfg = || Config {
+            mode: Mode::Quick,
+            memory_bytes: 65536,
+            caches: [Some(8192), None, None],
+            line_bytes: 64,
+        };
+        let stop = AtomicBool::new(false);
+        let mut results = Vec::new();
+        run_with_threads(cfg(), 3, &stop, |u| {
+            if let Update::Measurement(r) = u {
+                results.push(r)
+            }
+        })
+        .unwrap();
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0].bytes, 65536);
+        assert!(results.iter().all(|r| {
+            [r.read, r.write, r.copy, r.latency]
+                .iter()
+                .all(|v| v.is_finite() && *v > 0.)
+        }));
+        let result = run_with_threads(cfg(), 3, &stop, |e| {
+            if matches!(e, Update::Reading { .. }) {
+                stop.store(true, Ordering::Relaxed)
+            }
+        });
+        assert_eq!(result, Err(Failure::Cancelled));
+    }
     #[test]
     fn cancelling_mid_run_never_publishes_success_and_a_new_run_is_independent() {
         let stop = AtomicBool::new(false);

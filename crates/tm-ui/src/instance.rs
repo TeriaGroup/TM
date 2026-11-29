@@ -14,6 +14,68 @@ pub fn elevated() -> bool {
     static ELEVATED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ELEVATED.get_or_init(|| unsafe { windows_sys::Win32::UI::Shell::IsUserAnAdmin() != 0 })
 }
+
+pub fn request_elevation() -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::{System::Com::*, UI::Shell::*};
+
+    let exe = std::env::current_exe()?;
+    let file: Vec<_> = exe.as_os_str().encode_wide().chain(Some(0)).collect();
+    let directory: Vec<_> = exe
+        .parent()
+        .ok_or_else(|| io::Error::other("Не найден каталог TM."))?
+        .as_os_str()
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC,
+        lpVerb: w!("runas"),
+        lpFile: file.as_ptr(),
+        lpDirectory: directory.as_ptr(),
+        nShow: SW_SHOWNORMAL,
+        ..Default::default()
+    };
+    // At startup the shell call precedes the GUI event loop; wait for the handoff.
+    let hr = unsafe {
+        CoInitializeEx(
+            ptr::null(),
+            (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
+        )
+    };
+    if hr < 0 && hr != RPC_E_CHANGED_MODE {
+        return Err(io::Error::other(format!(
+            "Не удалось открыть оболочку Windows: {hr:#x}"
+        )));
+    }
+    let result = if unsafe { ShellExecuteExW(&mut info) } == 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    };
+    if hr >= 0 {
+        unsafe { CoUninitialize() };
+    }
+    result
+}
+
+/// True only if another process took over this GUI launch.
+pub fn relaunch_on_start(
+    admin: bool,
+    preference: impl FnOnce() -> io::Result<bool>,
+    launch: impl FnOnce() -> io::Result<()>,
+) -> io::Result<bool> {
+    if admin || !preference()? {
+        return Ok(false);
+    }
+    match launch() {
+        Ok(()) => Ok(true),
+        Err(e) if e.raw_os_error() == Some(ERROR_CANCELLED as i32) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 /// Both the tray and a second launch activate the existing window. SW_RESTORE
 /// would also unmaximize an already visible window.
 pub(crate) fn activate(hwnd: HWND) {
@@ -84,5 +146,31 @@ unsafe extern "system" fn find(hwnd: HWND, lp: LPARAM) -> i32 {
         0
     } else {
         1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_ordinary_opted_in_gui_hands_off_after_consent() {
+        assert!(!relaunch_on_start(true, || unreachable!(), || unreachable!()).unwrap());
+        assert!(!relaunch_on_start(false, || Ok(false), || unreachable!()).unwrap());
+        assert!(relaunch_on_start(false, || Ok(true), || Ok(())).unwrap());
+        assert!(
+            !relaunch_on_start(
+                false,
+                || Ok(true),
+                || Err(io::Error::from_raw_os_error(ERROR_CANCELLED as i32))
+            )
+            .unwrap()
+        );
+        let denied = relaunch_on_start(
+            false,
+            || Ok(true),
+            || Err(io::ErrorKind::PermissionDenied.into()),
+        );
+        assert_eq!(denied.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
     }
 }

@@ -108,21 +108,48 @@ pub fn run_on(
     placed: impl FnOnce(Placement),
     notify: impl FnMut(Update),
 ) -> Result<(), Failure> {
+    run_threaded(mode, mib, 1, preferred, stop, placed, notify)
+}
+pub fn parallelism() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get().min(64))
+}
+pub fn run_threaded(
+    mode: Mode,
+    mib: usize,
+    threads: usize,
+    preferred: Option<WorkerCpu>,
+    stop: &AtomicBool,
+    placed: impl FnOnce(Placement),
+    notify: impl FnMut(Update),
+) -> Result<(), Failure> {
+    if !(1..=parallelism()).contains(&threads) {
+        return Err(Failure::Worker);
+    }
     if !fits(mib, available_bytes()) {
         return Err(Failure::Memory);
     }
     let mut current = PROCESSOR_NUMBER::default();
     unsafe { GetCurrentProcessorNumberEx(&mut current) };
-    let bound = preferred.and_then(pin_to).or_else(|| {
-        pin_to(WorkerCpu {
-            group: current.Group,
-            number: current.Number,
+    let bound = (threads == 1)
+        .then(|| {
+            preferred.and_then(pin_to).or_else(|| {
+                pin_to(WorkerCpu {
+                    group: current.Group,
+                    number: current.Number,
+                })
+            })
         })
-    });
+        .flatten();
     let (caches, line_bytes) = bound
         .as_ref()
         .map(|(_, p)| local_caches(p))
-        .unwrap_or(([None; 3], 64));
+        .unwrap_or_else(|| {
+            if threads > 1 {
+                local_caches(&current)
+            } else {
+                ([None; 3], 64)
+            }
+        });
     placed(Placement {
         cpu: bound.as_ref().map(|(_, p)| WorkerCpu {
             group: p.Group,
@@ -130,13 +157,14 @@ pub fn run_on(
         }),
         largest_cache: caches.into_iter().flatten().filter(|&n| n != 0).max(),
     });
-    tm_core::membench::run(
+    tm_core::membench::run_with_threads(
         tm_core::membench::Config {
             mode,
             memory_bytes: mib << 20,
             caches,
             line_bytes,
         },
+        threads,
         stop,
         notify,
     )

@@ -336,7 +336,7 @@ pub(super) fn show(ui: &mut Ui, all: &[Dimm], selected: usize) -> Option<usize> 
             picked = Some(idx);
             response.request_focus();
         }
-        if response.gained_focus() {
+        if response.gained_focus() && !response.clicked() {
             response.scroll_to_me(None);
         }
         if response.has_focus()

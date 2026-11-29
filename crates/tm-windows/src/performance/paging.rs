@@ -24,14 +24,14 @@ pub struct GpuMemory {
     pub dedicated_system: Option<u64>,
     pub dedicated_video: u64,
 }
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FileRate {
     pub read: f64,
     pub write: f64,
     pub read_ops: f64,
     pub write_ops: f64,
 }
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum IoStatus {
     #[default]
     Unavailable,
@@ -51,6 +51,15 @@ pub struct PageFile {
     pub peak: u64,
     pub rate: Option<FileRate>,
 }
+#[derive(Clone, Debug)]
+pub struct ProcessMemory {
+    pub name: String,
+    pub key: tm_core::ProcessKey,
+    pub commit: Option<u64>,
+    pub private_ws: Option<u64>,
+    /// Confirmed page-file completions issued by this process in the last interval.
+    pub page_io: Option<FileRate>,
+}
 #[derive(Clone, Debug, Default)]
 pub struct Paging {
     /// None = query failed; Some([]) = enumeration succeeded and no file is active.
@@ -61,7 +70,8 @@ pub struct Paging {
     pub peak_commit: Option<u64>,
     pub gpus: Vec<GpuMemory>,
     pub io: IoStatus,
-    pub top_commit: Vec<(String, u32, u64)>,
+    pub service_io: bool,
+    pub processes: Vec<ProcessMemory>,
 }
 impl Paging {
     pub fn totals(&self) -> Option<(u64, u64)> {
@@ -131,7 +141,7 @@ struct Location {
     disks: Option<BTreeSet<u32>>,
     policy: Option<String>,
 }
-pub(super) struct Reader {
+pub(crate) struct Reader {
     page_size: u64,
     drives: Vec<(String, String)>,
     config: Vec<String>,

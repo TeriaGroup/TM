@@ -14,12 +14,15 @@ namespace TM.Hardware {
         [DllImport("kernel32.dll",SetLastError=true)] static extern bool SetDefaultDllDirectories(uint flags);
         readonly ManualResetEvent stop = new ManualResetEvent(false);
         readonly ManualResetEvent cpuStop = new ManualResetEvent(false);
-        Thread worker, cpu;
+        Thread worker, cpu, paging;
         Host() { ServiceName = ServiceId; CanStop = true; AutoLog = false; }
         protected override void OnStart(string[] args) {
             cpu = new Thread(delegate() { CpuEndpoint.Run(cpuStop); });
             cpu.IsBackground = true;
             cpu.Start();
+            paging = new Thread(delegate() { PagingEndpoint.Run(cpuStop); });
+            paging.IsBackground = true;
+            paging.Start();
             worker = new Thread(delegate() {
                 try { Publish(GlobalName, true, null); }
                 catch(IOException) {} catch(UnauthorizedAccessException) {} catch(WaitHandleCannotBeOpenedException) {}
@@ -30,12 +33,13 @@ namespace TM.Hardware {
         protected override void OnStop() {
             stop.Set(); cpuStop.Set();
             if (cpu != null && !cpu.Join(3000)) { RequestAdditionalTime(10000); cpu.Join(10000); }
+            if (paging != null && !paging.Join(3000)) { RequestAdditionalTime(10000); paging.Join(10000); }
             if (worker != null) worker.Join(3500);
         }
         static bool Admin { get { return new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator); } }
         void Publish(string name, bool service, Process parent) {
             using(var collector=new Collector(service,!service)) {
-                Thread die=null;
+                Thread die=null,controller=null;
                 if(service) {
                     die=new Thread(delegate(){
                         try {SensorEndpoint.Run(name+".Hotspot",true,stop,()=>true,collector.ReadHotspot);}
@@ -43,11 +47,17 @@ namespace TM.Hardware {
                     });
                     die.IsBackground=true;
                     die.Start();
+                    controller=new Thread(delegate(){
+                        try {SensorEndpoint.Run(name+".Controller",true,stop,()=>true,collector.ReadController);}
+                        catch(IOException){} catch(UnauthorizedAccessException){} catch(WaitHandleCannotBeOpenedException){}
+                    });
+                    controller.IsBackground=true;
+                    controller.Start();
                 }
                 try {
                     SensorEndpoint.Run(name,service,stop,()=>parent==null || !parent.HasExited,collector.Read);
                 } finally {
-                    if(die!=null){stop.Set();die.Join();}
+                    if(die!=null){stop.Set();die.Join();controller.Join();}
                 }
             }
         }

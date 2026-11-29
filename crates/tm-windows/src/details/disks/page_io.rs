@@ -53,18 +53,19 @@ impl PageIo {
             self.objects.insert(object, name.clone());
         }
     }
-    pub fn transfer(&mut self, op: u8, object: usize, size: u32) {
+    pub fn transfer(&mut self, op: u8, object: usize, size: u32) -> bool {
         let Some(name) = self.objects.get(&object) else {
-            return;
+            return false;
         };
         let i = match op {
             10 => 0,
             11 => 1,
-            _ => return,
+            _ => return false,
         };
         let entry = &mut self.transfers.entry(name.clone()).or_default()[i];
         entry[0] = entry[0].saturating_add(u64::from(size));
         entry[1] = entry[1].saturating_add(1);
+        true
     }
     pub fn bad_event(&mut self) {
         self.invalid = true;

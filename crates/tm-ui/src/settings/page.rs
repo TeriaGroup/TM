@@ -7,6 +7,7 @@ enum Key {
     Start,
     Rate,
     Admin,
+    AlwaysAdmin,
     Top,
     Switch,
     Tray,
@@ -40,6 +41,12 @@ const GROUPS: &[(&str, &[Pref])] = &[
                 "Права администратора",
                 "Перезапуск открывает доступ к дополнительным системным операциям.",
                 "повышенные права uac",
+            ),
+            Pref(
+                Key::AlwaysAdmin,
+                "Всегда запускать от имени администратора",
+                "Со следующего запуска TM будет запрашивать повышение прав. Если отменить запрос, окно откроется с обычными правами.",
+                "запуск права при старте uac",
             ),
             Pref(
                 Key::Hwinfo,
@@ -160,14 +167,37 @@ fn setting(ui: &mut Ui, p: &Pref, space: f32, control: impl FnOnce(&mut Ui, egui
             }
         });
 }
+
+fn admin_launch_switch(ui: &mut Ui, p: &Pref) -> std::io::Result<()> {
+    use tm_windows::installation::{always_run_as_admin, set_always_run_as_admin};
+    match always_run_as_admin() {
+        Ok(mut enabled) => {
+            if switch_row(ui, p.1, p.2, &mut enabled).changed() {
+                set_always_run_as_admin(enabled)?;
+            }
+        }
+        Err(e) => {
+            ui.add_enabled_ui(false, |ui| {
+                switch_row(
+                    ui,
+                    p.1,
+                    &format!("Не удалось прочитать параметр: {e}"),
+                    &mut false,
+                );
+            });
+        }
+    }
+    Ok(())
+}
+
 impl Settings {
     pub fn show_filtered(
         &mut self,
         ui: &mut Ui,
         query: &mut String,
         updates: &mut crate::updates::Updates,
-    ) -> bool {
-        let mut elevate = false;
+    ) -> std::io::Result<bool> {
+        let mut elevate = Ok(false);
         let q = query.trim().to_lowercase().replace('ё', "е");
         let elevated = crate::instance::elevated();
         let colors = Palette::get(ui.ctx());
@@ -283,11 +313,19 @@ impl Settings {
                                             .labelled_by(title);
                                     }),
                                     Key::Admin => setting(ui, p, 180., |ui, _| {
-                                        elevate = ui
+                                        if ui
                                             .button("Перезапустить…")
                                             .on_hover_text("Перезапустить с правами администратора")
-                                            .clicked();
+                                            .clicked()
+                                        {
+                                            elevate = Ok(true);
+                                        }
                                     }),
+                                    Key::AlwaysAdmin => {
+                                        if let Err(e) = admin_launch_switch(ui, p) {
+                                            elevate = Err(e);
+                                        }
+                                    }
                                     Key::Theme => setting(ui, p, 295., |ui, _| {
                                         ui.horizontal_wrapped(|ui| {
                                             for (v, name) in [

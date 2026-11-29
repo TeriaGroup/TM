@@ -38,6 +38,14 @@ fn mode_fields(d: &Dimm) -> Vec<Row> {
     };
     vec![
         ("Настроенная скорость", speed(d.configured)),
+        (
+            "Частота по настройке DDR",
+            d.configured
+                .filter(|_| matches!(d.kind, Some("DDR" | "DDR2" | "DDR3" | "DDR4" | "DDR5")))
+                .map_or_else(unknown, |v| {
+                    format!("{} МГц", (f64::from(v) / 2.).to_string().replace('.', ","))
+                }),
+        ),
         ("Паспортная скорость SMBIOS", speed(d.rated)),
         ("Настроенное напряжение", volts(d.voltage[2])),
         ("Минимальное напряжение", volts(d.voltage[0])),
@@ -95,9 +103,11 @@ fn properties(ui: &mut Ui, d: &Dimm) {
         ui.label(tm_fluent::section(ui, "Режим по SMBIOS", 15.));
         property_grid(ui, "dimm-mode", false, mode_fields(d));
         ui.label(
-            RichText::new("Напряжение указано прошивкой, а не измерено датчиком.")
-                .small()
-                .weak(),
+            RichText::new(
+                "Частота рассчитана из скорости DDR (МТ/с ÷ 2). Напряжение указано прошивкой.",
+            )
+            .small()
+            .weak(),
         );
     };
     if ui.available_width() >= ui.text_style_height(&egui::TextStyle::Body) * 38. {

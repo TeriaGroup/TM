@@ -187,6 +187,12 @@ namespace TM.Hardware {
             Console.WriteLine("Intel CPU: hybrid core temperatures, single core, core maximum and independent RAPL domains OK.");
         }
         static void Main(){
+            try {
+                var data=PagingEndpoint.Capture(new byte[PagingEndpoint.Capacity-8]);
+                var text=System.Text.Encoding.UTF8.GetString(data.Array,data.Offset,data.Count);
+                var paging=new System.Web.Script.Serialization.JavaScriptSerializer().DeserializeObject(text) as Dictionary<string,object>;
+                Require(paging.ContainsKey("issuers") && paging.ContainsKey("files") && Convert.ToInt64(paging["at"])>0);
+            } finally {PagingEndpoint.TmStopPaging();}
             var cpu=CpuEndpoint.Capture(new byte[CpuEndpoint.Capacity-8]);
             var json=System.Text.Encoding.UTF8.GetString(cpu.Array,cpu.Offset,cpu.Count);
             var frame=new System.Web.Script.Serialization.JavaScriptSerializer().DeserializeObject(json) as Dictionary<string,object>;

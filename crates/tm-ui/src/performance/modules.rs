@@ -216,6 +216,13 @@ impl Modules {
                 r.diagnostics.spd_state
             });
         } else {
+            if let Some(stamp) = r.diagnostics.firmware_at_ms {
+                ui.weak(format!(
+                    "Микросхем SPD в снимке: {} · считано {} с назад",
+                    spd.len(),
+                    controller::age(stamp)
+                ));
+            }
             let attached = all
                 .iter()
                 .find(|d| Some(d.handle) == self.selected)

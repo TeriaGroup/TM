@@ -169,6 +169,9 @@ impl Default for Performance {
 }
 
 impl Performance {
+    pub fn inspecting_paging(&self) -> bool {
+        self.frozen.is_none() && self.selected == "ram" && self.paging.tab == paging::Tab::Paging
+    }
     pub fn poll_tools(&mut self, ctx: &egui::Context, worker: &crate::worker::Worker) {
         self.bench.poll();
         self.lab.hotspot.poll(ctx, || worker.check_hotspot());
@@ -561,6 +564,9 @@ impl Performance {
                          let view_tab=self.paging.tab.visible(self.summary);
                          ui.spacing_mut().scroll=egui::style::ScrollStyle::solid();
                          egui::ScrollArea::vertical()
+                            .scroll_bar_visibility(if r.kind==Kind::Memory && view_tab==paging::Tab::Modules {
+                                egui::scroll_area::ScrollBarVisibility::AlwaysVisible
+                            } else { egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded })
                             .id_salt(("perf_detail",&r.key,if r.kind==Kind::Memory{view_tab}else{paging::Tab::Overview},advanced))
                             .auto_shrink([false, false])
                             .show_viewport(ui, |ui, viewport| {

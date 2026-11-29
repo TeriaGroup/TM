@@ -29,6 +29,7 @@ pub struct Worker {
     mailbox: Arc<Mutex<Option<Sample>>>,
     commands: Sender<Command>,
     thread: Option<JoinHandle<()>>,
+    paging: Arc<std::sync::atomic::AtomicBool>,
 }
 impl Worker {
     pub fn new(
@@ -40,12 +41,15 @@ impl Worker {
         let (tx, rx) = mpsc::channel();
         let mailbox = Arc::new(Mutex::new(None));
         let out = mailbox.clone();
+        let paging = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let interest = paging.clone();
         let thread = thread::Builder::new()
             .name("system-monitor".into())
-            .spawn(move || run(rx, out, ctx, interval, hwinfo, history))?;
+            .spawn(move || run(rx, out, ctx, interval, hwinfo, history, interest))?;
         Ok(Self {
             mailbox,
             commands: tx,
+            paging,
             thread: Some(thread),
         })
     }
@@ -57,6 +61,10 @@ impl Worker {
     }
     pub fn refresh(&self) -> bool {
         self.commands.send(Command::Refresh).is_ok()
+    }
+    pub fn inspect_paging(&self, enabled: bool) {
+        self.paging
+            .store(enabled, std::sync::atomic::Ordering::Relaxed);
     }
     pub fn hwinfo_fallback(&self, enabled: bool) {
         let _ = self.commands.send(Command::Hwinfo(enabled));
@@ -82,6 +90,7 @@ fn run(
     mut delay: Option<Duration>,
     hwinfo: bool,
     mut history: impl FnMut(&[Record]),
+    paging: Arc<std::sync::atomic::AtomicBool>,
 ) {
     let _com = Com::new();
     let mut collector = Collector::default();
@@ -94,6 +103,7 @@ fn run(
             windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut clock);
         }
         let mut hardware = monitor.sample();
+        collector.inspect_paging(paging.load(std::sync::atomic::Ordering::Relaxed));
         let processes = collector.sample_with_paging(&mut hardware);
         if let Ok(rows) = &processes {
             history(rows);

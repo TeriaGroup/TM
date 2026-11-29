@@ -4,6 +4,7 @@ use tm_windows::performance::{
     Kind, Resource, Snapshot, Unit,
     paging::{IoStatus, PageFile, Paging},
 };
+mod processes;
 
 #[derive(Default, Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub(super) enum Tab {
@@ -27,6 +28,8 @@ pub(super) struct View {
     pub tab: Tab,
     system_io: Option<bool>,
     pub disk: Option<u32>,
+    process_view: bool,
+    processes: processes::List,
 }
 fn bytes(n: Option<u64>) -> String {
     Unit::Bytes.format(n.map(|v| v as f64))
@@ -73,7 +76,7 @@ fn status(p: &Paging) -> &'static str {
                 "Скорость известна для части файлов. Она видна в их карточках; для общей скорости пока не хватает данных."
             }
             IoStatus::Unavailable => {
-                "Точная трассировка недоступна. Для неё Windows может требовать повышенных прав. Общий обмен страниц доступен отдельно."
+                "Нет точных данных ETW. Их собирает служба из установщика TM 0.21 или новее, либо TM с правами администратора. Общий обмен страниц доступен отдельно."
             }
             IoStatus::Incomplete => {
                 "Неполный интервал ETW: часть событий могла быть потеряна. Скорость не рассчитана."
@@ -130,6 +133,14 @@ impl View {
         };
         let totals = p.totals();
         if !summary {
+            ui.horizontal_wrapped(|ui| {
+                tm_fluent::tab(ui, &mut self.process_view, false, "Сводка по файлам");
+                tm_fluent::tab(ui, &mut self.process_view, true, "По процессам");
+            });
+            if self.process_view {
+                self.processes.show(ui, p);
+                return;
+            }
             ui.horizontal_wrapped(|ui| {
                 ui.heading("Подкачка на диске");
                 crate::appearance::copy_button(
@@ -351,13 +362,6 @@ impl View {
             ui.label("Это страницы памяти, а не папка с файлами. Здесь могут быть изменённые частные данные приложений и выгружаемые данные ядра. Чистые страницы EXE, DLL и отображённых файлов обычно можно прочитать из исходного файла.");
             ui.label("Windows сообщает занятый объём, но не публикует перечень содержимого и распределение занятых байтов по процессам. Выгруженная из рабочего набора страница может ещё оставаться в ОЗУ.");
         });
-        egui::CollapsingHeader::new("Какие процессы выделили больше памяти?").id_salt("paging-processes").show(ui,|ui|{
-            ui.label("По частной выделенной памяти (private commit). Эти байты могут находиться в ОЗУ или иметь другое состояние — это не объём процесса в файле подкачки.");
-            if p.top_commit.is_empty(){ui.label("Сведения о процессах недоступны.");}
-            for (name,pid,amount) in &p.top_commit {
-                ui.horizontal_wrapped(|ui|{ui.label(RichText::new(bytes(Some(*amount))).strong());ui.label(format!("{name} · PID {pid}"));});
-            }
-        });
     }
 }
 fn file_rows(f: &PageFile, page_size: u64) -> Vec<(&'static str, String)> {
@@ -480,14 +484,21 @@ pub(super) fn report(s: &Snapshot, r: &Resource) -> String {
             .filter(|v| v.key.starts_with("pf-"))
             .map(|m| format!("{}\t{}", m.label, m.unit.format(m.value))),
     );
-    if !p.top_commit.is_empty() {
-        lines.push("Частная выделенная память процессов (не содержимое файла):".into());
-    }
-    lines.extend(
-        p.top_commit
-            .iter()
-            .map(|(n, id, v)| format!("{n} · PID {id}\t{}", bytes(Some(*v)))),
+    lines.push(
+        "Процесс\tPID\tЧастная выделенная память\tЧастная ОЗУ\tЧтение подкачки\tЗапись подкачки"
+            .into(),
     );
+    lines.extend(p.processes.iter().map(|v| {
+        format!(
+            "{}\t{}\t{}\t{}\t{}\t{}",
+            v.name,
+            v.key.pid,
+            bytes(v.commit),
+            bytes(v.private_ws),
+            rate(v.page_io.map(|r| r.read)),
+            rate(v.page_io.map(|r| r.write))
+        )
+    }));
     lines.join("\r\n")
 }
 

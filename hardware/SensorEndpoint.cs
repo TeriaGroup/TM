@@ -24,7 +24,7 @@ namespace TM.Hardware {
         internal static void Run(string name,bool service,WaitHandle stop,Func<bool> alive,Func<Frame> read) {
             RunBytes(name,service,stop,alive,SensorWire.Capacity,()=>new ArraySegment<byte>(SensorWire.Encode(read())));
         }
-        internal static void RunBytes(string name,bool service,WaitHandle stop,Func<bool> alive,int capacity,Func<ArraySegment<byte>> read) {
+        internal static void RunBytes(string name,bool service,WaitHandle stop,Func<bool> alive,int capacity,Func<ArraySegment<byte>> read,Action idle=null) {
             var owner=service ? new SecurityIdentifier(WellKnownSidType.LocalSystemSid,null) : WindowsIdentity.GetCurrent().User;
             var readers=service ? new SecurityIdentifier(WellKnownSidType.InteractiveSid,null) : owner;
             var ms=new MemoryMappedFileSecurity();
@@ -43,10 +43,15 @@ namespace TM.Hardware {
                 if(!created)return;
                 var handles=new WaitHandle[]{stop,ping};
                 int seq=0;
+                var since=new System.Diagnostics.Stopwatch();
                 while(alive()) {
                     int hit=WaitHandle.WaitAny(handles,1500);
                     if(hit==0)break;
-                    if(hit!=1)continue;
+                    if(hit!=1){
+                        if(since.IsRunning && since.ElapsedMilliseconds>=8000){idle();since.Reset();}
+                        continue;
+                    }
+                    if(idle!=null)since.Restart();
                     var bytes=read();
                     if(bytes.Count>=2 && bytes.Count<=capacity-8) SensorWire.Publish(view,notice,ref seq,bytes);
                     if(stop.WaitOne(450))break;

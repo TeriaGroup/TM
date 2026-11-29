@@ -61,6 +61,27 @@ fn cards() -> [Resource; 2] {
         r
     })
 }
+fn check_periodic_without_general(exe: &Path, base: &str) {
+    let fixture = Fixture::start(exe, &format!("{base}.Hotspot"), "new");
+    // No general publication. Normal monitoring must drive the dedicated
+    // endpoint by itself, before any explicit check is requested.
+    let mut reader = Reader::default();
+    let deadline = Instant::now() + Duration::from_secs(4);
+    loop {
+        let mut rs = cards();
+        reader.service_publications(&mut rs, base, true);
+        if let Some(s) = rs[0].diagnostics.get("gpu-hotspot")
+            && s.series.value == Some(60.5)
+        {
+            assert_eq!(s.source, "TM · NVIDIA / PawnIO");
+            assert!(rs[1].diagnostics.get("gpu-hotspot").is_none());
+            break;
+        }
+        assert!(Instant::now() < deadline, "no periodic hotspot reading");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    fixture.stop();
+}
 #[test]
 fn csharp_publisher_to_rust_readout_rejects_old_samples_and_never_substitutes_another_channel() {
     let pid = std::process::id();
@@ -105,6 +126,7 @@ fn csharp_publisher_to_rust_readout_rejects_old_samples_and_never_substitutes_an
         fresh_service(&base, Duration::from_millis(30), false),
         Err(DieState::Offline)
     ));
+    check_periodic_without_general(&exe, &base);
     for (mode, suffix) in [("new", ".Hotspot"), ("legacy", "")] {
         let name = format!("{base}{suffix}");
         let fixture = Fixture::start(&exe, &name, mode);

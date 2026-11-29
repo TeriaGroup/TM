@@ -3,6 +3,48 @@ use egui::accesskit::{Action, ActionRequest, Role};
 use tm_windows::performance::Kind;
 
 #[test]
+fn comparison_shows_both_completed_modes_for_the_same_total_buffer() {
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let result = |threads, id| {
+        let mut trial = Trial::new(
+            Settings {
+                threads,
+                ..Default::default()
+            },
+            id,
+        );
+        trial.reading("Буфер", 256 * MIB, Operation::Read, id as f64 * 10.);
+        trial.end = Some((Finish::Complete, Duration::from_secs(1)));
+        trial
+    };
+    let mut bench = Bench {
+        current: Some(result(4, 2)),
+        history: VecDeque::from([result(1, 1)]),
+        ..Default::default()
+    };
+    let draw = |b: &Bench| {
+        ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| b.compare_threads(ui));
+        })
+        .platform_output
+        .accesskit_update
+        .unwrap()
+        .nodes
+        .into_iter()
+        .filter_map(|(_, n)| n.value().or(n.label()).map(str::to_string))
+        .collect::<Vec<_>>()
+    };
+    draw(&bench);
+    let labels = draw(&bench);
+    for text in ["1 поток · №1", "4 пот. · №2", "10,00", "20,00"] {
+        assert!(labels.iter().any(|s| s == text), "{text}");
+    }
+    bench.settings.mib = 64;
+    assert!(!draw(&bench).iter().any(|s| s == "4 пот. · №2"));
+}
+
+#[test]
 fn buffer_advice_changes_only_the_next_run_and_stop_preserves_partial_results() {
     let ctx = egui::Context::default();
     ctx.enable_accesskit();
@@ -21,6 +63,7 @@ fn buffer_advice_changes_only_the_next_run_and_stop_preserves_partial_results() 
     let settings = Settings {
         mode: Mode::Speed,
         mib: 64,
+        ..Default::default()
     };
     let mut b = Bench {
         settings,

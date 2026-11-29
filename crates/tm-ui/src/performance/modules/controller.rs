@@ -53,6 +53,12 @@ impl Section {
             Rows::Channels(v) => v.is_empty(),
         }
     }
+    fn has_reading(&self) -> bool {
+        match &self.rows {
+            Rows::Values(v) => v.iter().any(|(_, value)| value != "—"),
+            Rows::Channels(v) => !v.is_empty(),
+        }
+    }
     fn report(&self, out: &mut Vec<String>) {
         out.push(format!("{} · {}", self.title, self.source));
         if self.empty() {
@@ -110,15 +116,30 @@ impl Section {
 }
 
 fn sections(r: &Resource) -> Vec<Section> {
-    let fresh = r
-        .diagnostics
-        .memory_live_until
-        .is_some_and(|until| until >= Instant::now());
+    let d = &r.diagnostics;
+    let now = Instant::now();
+    let fresh = d.memory_live_until.is_some_and(|t| t >= now);
+    sensor_sections(
+        &d.sensors,
+        d.controller_live_until.map_or(fresh, |t| t >= now),
+        fresh,
+    )
+}
+fn sensor_sections(
+    sensors: &[tm_windows::performance::diagnostics::Sensor],
+    controller_live: bool,
+    pmic_live: bool,
+) -> Vec<Section> {
     let get = |key: &str, unit, source| {
-        if !fresh {
+        let current = if source == PMIC_SOURCE {
+            pmic_live
+        } else {
+            controller_live
+        };
+        if !current {
             return None;
         }
-        let s = r.diagnostics.get(key)?;
+        let s = sensors.iter().find(|s| s.series.key == key)?;
         (s.source == source && s.series.unit == unit)
             .then_some(s.series.value)
             .flatten()
@@ -138,11 +159,9 @@ fn sections(r: &Resource) -> Vec<Section> {
         "MCLK : UCLK : FCLK".into(),
         ratio(clocks).unwrap_or_else(|| "—".into()),
     ));
-    let pmics: BTreeSet<_> = r
-        .diagnostics
-        .sensors
+    let pmics: BTreeSet<_> = sensors
         .iter()
-        .filter(|s| fresh && s.source == PMIC_SOURCE)
+        .filter(|s| pmic_live && s.source == PMIC_SOURCE)
         .filter_map(|s| Some(s.series.key.strip_prefix("ram-pmic-")?.rsplit_once('-')?.0))
         .collect();
     let mut rails = vec![];
@@ -192,9 +211,7 @@ fn sections(r: &Resource) -> Vec<Section> {
         ("timing-", "Тайминги по данным UEFI"),
         ("bios-", "Настройки UEFI"),
     ] {
-        let rows: Pairs = r
-            .diagnostics
-            .sensors
+        let rows: Pairs = sensors
             .iter()
             .filter(|s| s.source == "TM · AMD UEFI" && s.series.key.starts_with(prefix))
             .map(|s| (s.series.label.clone(), s.series.unit.format(s.series.value)))
@@ -210,6 +227,27 @@ pub(super) fn report(r: &Resource, out: &mut Vec<String>) {
     for group in sections(r) {
         group.report(out);
     }
+    if let Some(last) = &r.diagnostics.last_memory {
+        out.push(format!(
+            "Последний снимок службы · {} с назад (не текущие значения)",
+            age(last.sampled_ms)
+        ));
+        out.extend(last.sensors.iter().map(|s| {
+            format!(
+                "{}\t{}\t{}",
+                s.series.label,
+                s.series.unit.format(s.series.value),
+                s.source
+            )
+        }));
+    }
+}
+pub(super) fn age(stamp: u64) -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+        .saturating_sub(stamp / 1000)
 }
 pub(super) fn show(ui: &mut Ui, r: &Resource) {
     ui.label(tm_fluent::section(ui, "Режим контроллера", 18.));
@@ -217,15 +255,40 @@ pub(super) fn show(ui: &mut Ui, r: &Resource) {
         "Частоты сообщает SMU для всего контроллера. Прочерк означает, что свежего показания нет.",
     )
     .on_hover_text("Значения в МГц берутся из одного снимка SMU, без поправки на внешний BCLK.");
-    if let Some(remaining) = r
-        .diagnostics
-        .memory_live_until
-        .and_then(|t| t.checked_duration_since(Instant::now()))
+    for remaining in [
+        r.diagnostics.memory_live_until,
+        r.diagnostics.controller_live_until,
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|t| t.checked_duration_since(Instant::now()))
     {
         ui.ctx().request_repaint_after(remaining);
     }
-    for group in sections(r) {
+    let groups = sections(r);
+    let live = groups.iter().any(Section::has_reading);
+    if !live {
+        ui.label("Свежих показаний контроллера нет. Настроенный режим выбранного модуля указан выше по данным SMBIOS.");
+    }
+    for group in groups.iter().filter(|g| g.has_reading()) {
         group.show(ui);
+    }
+    if let Some(last) = &r.diagnostics.last_memory {
+        egui::CollapsingHeader::new(format!(
+            "Последний снимок службы · {} с назад",
+            age(last.sampled_ms)
+        ))
+        .id_salt("previous-memory-readings")
+        .default_open(!live)
+        .show(ui, |ui| {
+            ui.weak("Это значения на момент последнего общего опроса.");
+            for group in sensor_sections(&last.sensors, true, true)
+                .iter()
+                .filter(|g| g.has_reading())
+            {
+                group.show(ui);
+            }
+        });
     }
     if let Some(stamp) = r.diagnostics.firmware_at_ms
         && r.diagnostics

@@ -19,25 +19,39 @@ fn physical_spd(s: &str) -> bool {
 }
 
 pub(super) fn publish(rs: &mut [Resource], f: &Frame, now: u64) {
+    publish_channels(rs, f, now, false);
+}
+pub(super) fn controller(rs: &mut [Resource], f: &Frame, now: u64) {
+    publish_channels(rs, f, now, true);
+}
+fn publish_channels(rs: &mut [Resource], f: &Frame, now: u64, controller_only: bool) {
     let mut memory = rs.iter_mut().filter(|r| r.kind == Kind::Memory);
     let Some(r) = memory.next() else { return };
     if memory.next().is_some() {
         return;
     }
     let d = &mut r.diagnostics;
-    d.memory_live_until = None;
-    d.sensors
-        .retain(|s| !matches!(s.source, UMC_SOURCE | SMU_SOURCE | PMIC_SOURCE));
+    if !controller_only {
+        d.last_memory = None;
+        d.memory_live_until = None;
+        d.controller_live_until = None;
+        d.sensors
+            .retain(|s| !matches!(s.source, UMC_SOURCE | SMU_SOURCE | PMIC_SOURCE));
+    }
     let stamp = f.memory_sample_ms.unwrap_or(f.stamp);
-    let Some(age) = now.checked_sub(stamp).filter(|age| *age <= 10_000) else {
+    let Some(age) = now.checked_sub(stamp) else {
         return;
     };
     if f.mode != "driver" || stamp == 0 || stamp > f.stamp {
         return;
     }
-    let expires = Instant::now() + Duration::from_millis(10_000 - age);
+    let mut readings = crate::performance::diagnostics::Diagnostics::default();
     let mut unique = BTreeMap::new();
-    for c in f.channels.iter().filter(|c| native(&c.owner)) {
+    for c in f
+        .channels
+        .iter()
+        .filter(|c| native(&c.owner) && !(controller_only && c.owner == "pmic5100"))
+    {
         // v0.12.0 supplied only the six trained fields and timestamped its whole publication.
         if f.memory_sample_ms.is_none()
             && !(c.owner == "umc" && PRIMARY_TIMINGS.contains(&c.key.as_str()))
@@ -53,9 +67,37 @@ pub(super) fn publish(rs: &mut [Resource], f: &Frame, now: u64) {
     }
     for c in unique.into_values().flatten() {
         if let Some((key, label, unit, source)) = reading(c) {
-            d.sensor(&key, &label, unit, c.value, source);
-            d.memory_live_until = Some(expires);
+            readings.sensor(&key, &label, unit, c.value, source);
         }
+    }
+    if readings.sensors.is_empty() {
+        return;
+    }
+    if age > 10_000 {
+        if controller_only {
+            return;
+        }
+        d.last_memory = Some(crate::performance::diagnostics::MemoryReading {
+            sampled_ms: stamp,
+            sensors: readings.sensors,
+        });
+    } else {
+        let until = Some(Instant::now() + Duration::from_millis(10_000 - age));
+        if controller_only {
+            if d.memory_live_until > until
+                && d.sensors
+                    .iter()
+                    .any(|s| matches!(s.source, UMC_SOURCE | SMU_SOURCE))
+            {
+                return;
+            }
+            d.sensors
+                .retain(|s| !matches!(s.source, UMC_SOURCE | SMU_SOURCE));
+            d.controller_live_until = until;
+        } else {
+            d.memory_live_until = until;
+        }
+        d.sensors.extend(readings.sensors);
     }
 }
 
@@ -133,6 +175,28 @@ mod tests {
         Reader::default().service_frame(&mut rs, f, 20_001);
         assert!(rs[1].diagnostics.sensors.is_empty());
         rs.into_iter().next().unwrap()
+    }
+    #[test]
+    fn stalled_general_feed_preserves_last_sample_but_only_new_controller_data_is_live() {
+        let bytes = serde_json::to_vec(&frame()).unwrap();
+        let mut rs = [Resource::new("ram", "", "", Kind::Memory)];
+        Reader::default().general_publication(&mut rs, &bytes, 100_000);
+        let d = &rs[0].diagnostics;
+        assert!(d.memory_live_until.is_none() && d.get("ram-smu-UCLK").is_none());
+        let old = d.last_memory.as_ref().unwrap();
+        assert_eq!(old.sampled_ms, 19_999);
+        assert!(old.sensors.iter().any(|s| s.series.key == "ram-smu-UCLK"));
+        let mut newer = frame();
+        newer["stamp"] = json!(100_000);
+        newer["memory_sample_ms"] = json!(99_990);
+        controller(
+            &mut rs,
+            &parse(&serde_json::to_vec(&newer).unwrap(), 100_000).unwrap(),
+            100_000,
+        );
+        let d = &rs[0].diagnostics;
+        assert!(d.get("ram-smu-UCLK").is_some() && d.controller_live_until.is_some());
+        assert!(d.memory_live_until.is_none() && d.get("ram-pmic-SPD 1 / 0x50-VDD").is_none());
     }
     #[test]
     fn live_rails_and_timings_require_unambiguous_owner_units_and_values() {

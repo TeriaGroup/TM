@@ -8,12 +8,14 @@ pub(super) const SIZES: [usize; 5] = [64, 128, 256, 512, 1024];
 pub(super) struct Settings {
     pub mode: Mode,
     pub mib: usize,
+    pub threads: usize,
 }
 impl Default for Settings {
     fn default() -> Self {
         Self {
             mode: Mode::Speed,
             mib: 256,
+            threads: 1,
         }
     }
 }
@@ -111,10 +113,14 @@ impl Trial {
             .find(|r| r.bytes == self.settings.mib * MIB)
     }
     pub fn configuration(&self) -> String {
-        let cpu = self.cpu.map_or_else(
-            || "один поток, привязка не подтверждена".into(),
-            |c| format!("логический ЦП {}:{}", c.group, c.number),
-        );
+        let cpu = if self.settings.threads > 1 {
+            format!("потоков: {}", self.settings.threads)
+        } else {
+            self.cpu.map_or_else(
+                || "один поток, привязка не подтверждена".into(),
+                |c| format!("1 поток · логический ЦП {}:{}", c.group, c.number),
+            )
+        };
         format!(
             "№{} · {} · {} МиБ · {cpu}",
             self.id,
@@ -143,7 +149,7 @@ impl Trial {
         }
     }
     pub fn comparable(&self, other: &Self) -> bool {
-        self.cpu.is_some()
+        (self.cpu.is_some() || self.settings.threads > 1)
             && self.cpu == other.cpu
             && self.largest_cache == other.largest_cache
             && self.settings == other.settings
@@ -206,7 +212,14 @@ impl Trial {
 mod tests {
     use super::*;
     fn result(id: u64, mode: Mode, read: f64) -> Trial {
-        let mut t = Trial::new(Settings { mode, mib: 64 }, id);
+        let mut t = Trial::new(
+            Settings {
+                mode,
+                mib: 64,
+                ..Default::default()
+            },
+            id,
+        );
         t.cpu = Some(WorkerCpu {
             group: 0,
             number: 3,
@@ -220,6 +233,7 @@ mod tests {
         let mut draft = Settings {
             mode: Mode::Speed,
             mib: 64,
+            ..Default::default()
         };
         assert_eq!(draft.ram_size(96 * MIB, Some(512 << 20)), Some(128));
         assert_eq!(draft.ram_size(128 * MIB, Some(1024 << 20)), Some(256));

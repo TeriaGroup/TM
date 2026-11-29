@@ -21,6 +21,8 @@ namespace TM.Hardware {
         readonly bool privileged,graphics;
         Computer computer;
         readonly RyzenTimings trained=new RyzenTimings();
+        volatile CpuId controllerId;
+        Frame recentController;
         readonly NvidiaThermals nvidia=new NvidiaThermals();
         string mode;
         DateTime opened, lastSample, inventoryAt;
@@ -40,12 +42,35 @@ namespace TM.Hardware {
             f.stamp=Now;
             return f;
         }
+        // Also served on its own refresh event: a slow general hardware poll must
+        // not hold up clocks. Both routes reuse the same reader, never concurrently.
+        internal Frame ReadController() {
+            var f=new Frame{mode=privileged && DriverRunning()?"driver":"driver-missing",memory="unavailable"};
+            if(f.mode=="driver") SampleController(f);
+            f.stamp=Now;
+            return f;
+        }
+        void SampleController(Frame frame) {
+            if(!Monitor.TryEnter(trained))return;
+            try {
+                var id=controllerId;
+                if(id==null)return;
+                long at=Now;
+                if(recentController==null || at<recentController.memory_sample_ms || at-recentController.memory_sample_ms>=500) {
+                    var fresh=new Frame{memory_sample_ms=at};
+                    trained.Read(fresh,id);
+                    recentController=fresh;
+                }
+                frame.channels.AddRange(recentController.channels);
+                frame.memory_sample_ms=recentController.memory_sample_ms;
+            } finally { Monitor.Exit(trained); }
+        }
         void Open() {
             var now=DateTime.UtcNow;
             // Never publish the library's placeholder CPU values when the driver is unavailable.
             string next=!privileged?"user": DriverRunning()?"driver":"driver-missing";
             if(computer!=null && (next==mode || (inventory!=null && !inventory.IsCompleted))) return;
-            if(computer!=null) {trained.Dispose();nvidia.Dispose();computer.Close();computer=null;inventory=null;}
+            if(computer!=null) {controllerId=null;lock(trained){trained.Dispose();recentController=null;}nvidia.Dispose();computer.Close();computer=null;inventory=null;}
             if(mode==next && (now-opened).TotalSeconds<10) return;
             opened=now;mode=next;lastSample=DateTime.MinValue;
             var c=new Computer{IsGpuEnabled=graphics,IsCpuEnabled=mode=="driver",IsMemoryEnabled=mode=="driver"};
@@ -138,7 +163,8 @@ namespace TM.Hardware {
                 if(computer!=null){
                     frame.memory_sample_ms=Now;
                     var cpus=computer.Hardware.OfType<GenericCpu>().Take(2).ToArray();
-                    if(cpus.Length==1)trained.Read(frame,cpus[0].CpuId.SelectMany(x=>x).FirstOrDefault());
+                    controllerId=cpus.Length==1?cpus[0].CpuId.SelectMany(x=>x).FirstOrDefault():null;
+                    SampleController(frame);
                     if(inventory!=null && inventory.Status==TaskStatus.RanToCompletion && (t-inventoryAt).TotalMinutes<5)
                         foreach(var pmic in inventory.Result.Power)pmic.Read(frame);
                 }

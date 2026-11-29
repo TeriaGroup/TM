@@ -52,7 +52,10 @@ struct Desktop {
     waiting: bool,
 }
 impl Desktop {
-    fn new(cc: &eframe::CreationContext<'_>) -> std::io::Result<Self> {
+    fn new(
+        cc: &eframe::CreationContext<'_>,
+        startup_notice: Option<String>,
+    ) -> std::io::Result<Self> {
         let ctx = &cc.egui_ctx;
         let mut path = Settings::path().ok();
         let (settings, error) = match path.as_deref().map(Settings::load).transpose() {
@@ -72,6 +75,7 @@ impl Desktop {
         let mut caption = appearance::NativeCaption::default();
         caption.sync(cc, ctx);
         let mut shell = Shell::default();
+        shell.notice = startup_notice;
         shell.apply_preferences(&settings.shell);
         shell.page = settings.launch_page();
         let hwnd = cc.window_handle().ok().and_then(|w| match w.as_raw() {
@@ -249,15 +253,21 @@ impl eframe::App for Desktop {
             self.snapshot_generation,
             self.totals,
             |page, ui, query| match page {
-                Page::Settings => {
-                    elevate = self.settings.show_filtered(ui, query, &mut self.updates);
-                }
+                Page::Settings => match self.settings.show_filtered(ui, query, &mut self.updates) {
+                    Ok(request) => elevate = request,
+                    Err(e) => {
+                        self.error = Some(format!("Не удалось сохранить настройку запуска: {e}"))
+                    }
+                },
                 Page::Performance => self.performance.show_filtered(ui, query),
                 Page::Snapshots => snapshot_action = self.snapshots.show(ui, query, &self.records),
                 _ => self.management.show(page, ui, query, &self.records),
             },
         );
         self.performance.poll_tools(ctx, &self.worker);
+        self.worker.inspect_paging(
+            self.shell.page == Page::Performance && self.performance.inspecting_paging(),
+        );
         match snapshot_action {
             Some(snapshots::Intent::Capture) => {
                 self.snapshots.capture(ctx, || self.worker.refresh())
@@ -268,15 +278,14 @@ impl eframe::App for Desktop {
             _ => {}
         }
         if elevate {
-            let launch = std::env::current_exe().and_then(|path| {
-                tm_windows::details::actions::shell("runas", &path.to_string_lossy(), "")
-            });
-            match launch {
+            match instance::request_elevation() {
                 Ok(()) => {
                     self.updates.skip_exit_update();
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
-                Err(e) if e.raw_os_error() == Some(1223) => {}
+                Err(e)
+                    if e.raw_os_error()
+                        == Some(windows_sys::Win32::Foundation::ERROR_CANCELLED as i32) => {}
                 Err(e) => self.error = Some(e.to_string()),
             }
         }
@@ -361,8 +370,15 @@ fn main() {
         std::process::exit(code);
     }
     let admin = instance::elevated();
-    // Start with the caller's token on every GUI route. Privileged measurements
-    // are published by the installed service; explicit elevation lives in Settings.
+    let startup_notice = match instance::relaunch_on_start(
+        admin,
+        tm_windows::installation::always_run_as_admin,
+        instance::request_elevation,
+    ) {
+        Ok(true) => return,
+        Ok(false) => None,
+        Err(e) => Some(format!("TM открыт без повышения прав: {e}")),
+    };
     let _instance = match instance::Instance::claim() {
         Ok(Some(instance)) => instance,
         Ok(None) => return,
@@ -399,7 +415,7 @@ fn main() {
     if let Err(e) = eframe::run_native(
         "Task Manager",
         options,
-        Box::new(|cc| Ok(Box::new(Desktop::new(cc)?))),
+        Box::new(move |cc| Ok(Box::new(Desktop::new(cc, startup_notice)?))),
     ) {
         report_failure(&e.to_string());
     }

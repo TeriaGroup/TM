@@ -326,6 +326,70 @@ fn ui_frame(ctx: &Context, width: f32, f: impl FnOnce(&mut Ui)) -> egui::FullOut
     CentralPanel::default().show(ctx, f);
     ctx.end_pass()
 }
+#[test]
+fn slot_width_stays_fixed_when_an_empty_slot_removes_the_long_details() {
+    use egui::accesskit::{Action, ActionRequest, Role};
+    use tm_windows::performance::memory::Dimm;
+    let ctx = Context::default();
+    ctx.enable_accesskit();
+    let mut p = Performance::default();
+    let mut ram = resource("ram", Kind::Memory);
+    ram.diagnostics.modules = vec![
+        Dimm {
+            handle: 1,
+            empty: true,
+            locator: "A1".into(),
+            ..Default::default()
+        },
+        Dimm {
+            handle: 2,
+            capacity: Some(32 << 30),
+            ..Default::default()
+        },
+    ]
+    .into();
+    p.ingest(sample(Instant::now(), vec![ram]));
+    assert!(p.open_device("ram", crate::shell::Destination::Modules));
+    let mut frame = |t: f64, events| {
+        let out = ctx.run(
+            RawInput {
+                time: Some(t),
+                events,
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1100., 650.))),
+                ..Default::default()
+            },
+            |ctx| {
+                CentralPanel::default().show(ctx, |ui| p.show(ui));
+            },
+        );
+        out.platform_output
+            .accesskit_update
+            .unwrap()
+            .nodes
+            .into_iter()
+            .find(|(_, n)| {
+                n.role() == Role::RadioButton && n.label().is_some_and(|s| s.starts_with("Слот 1:"))
+            })
+            .unwrap()
+    };
+    for t in 0..4 {
+        frame(t as f64, vec![]);
+    }
+    let (id, occupied) = frame(4., vec![]);
+    frame(
+        5.,
+        vec![egui::Event::AccessKitActionRequest(ActionRequest {
+            target: id,
+            action: Action::Click,
+            data: None,
+        })],
+    );
+    for t in 6..9 {
+        frame(t as f64, vec![]);
+    }
+    let (_, empty) = frame(9., vec![]);
+    assert_eq!(occupied.bounds().unwrap(), empty.bounds().unwrap());
+}
 fn labels(out: &egui::FullOutput) -> Vec<&str> {
     out.shapes
         .iter()
