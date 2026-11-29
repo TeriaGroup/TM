@@ -350,8 +350,11 @@ fn app_gpu_sorts_by_busiest_combined_engine_and_keeps_measured_children() {
     assert_eq!(cell(Field::GpuDedicated, &rows[0], u, false), "384,0 МиБ*");
     assert_eq!(cell(Field::GpuShared, &rows[0], u, false), "0 Б*");
     assert_eq!(u.graphics.gpu.reporting_processes, [2; 3]);
+    assert_eq!(list.process_vram_label(), "392,0 МиБ*");
+    assert_eq!((list.vram_reported, list.matched), (3, 4));
     table.toggle_family(rows[0].key);
     let expanded = table.list(&rows, "", false);
+    assert_eq!(expanded.process_vram_label(), list.process_vram_label());
     assert_eq!(
         displayed_usage(&expanded, rows[0].key).value(Field::Gpu),
         Some(41.)
@@ -364,6 +367,16 @@ fn app_gpu_sorts_by_busiest_combined_engine_and_keeps_measured_children() {
         displayed_usage(&expanded, rows[2].key).value(Field::GpuDedicated),
         None
     );
+    assert_eq!(
+        table.list(&rows, "8", false).process_vram_label(),
+        "256,0 МиБ"
+    );
+    assert_eq!(table.list(&rows, "9", false).process_vram_label(), "—");
+    assert_eq!(table.list(&rows, "999999", false).process_vram_label(), "—");
+    rows[1].graphics = sample(&[], 0);
+    assert_eq!(table.list(&rows, "8", false).process_vram_label(), "0 Б");
+    Arc::make_mut(&mut rows[1].graphics).gpu.partial[1] = true;
+    assert_eq!(table.list(&rows, "8", false).process_vram_label(), "0 Б*");
 }
 
 #[test]

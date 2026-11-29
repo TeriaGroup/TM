@@ -385,6 +385,22 @@ pub(super) fn show(
         && ui.memory(|m| m.is_above_modal_layer(ui.layer_id()));
     let table_keys = unobstructed && ui.memory(|m| m.focused().is_none_or(|id| id == focus));
     let listing = state.listing(records, snapshot, query, details);
+    let vram_comparison =
+        (!details && !waiting && error.is_none() && state.columns.contains(&Field::GpuDedicated))
+            .then(|| {
+                let adapter = totals.header(Field::GpuDedicated).unwrap_or_default();
+                format!(
+                    "Видеопамять: на GPU {adapter} · по процессам {}",
+                    listing.process_vram_label()
+                )
+            });
+    let vram_tooltip = |ui: &mut Ui, comparison: &str| {
+        ui.label(comparison);
+        ui.label(format!("Есть показания у {} из {} процессов в списке. Фильтр меняет только сумму по процессам. * — данные неполные.", listing.vram_reported, listing.matched));
+        if let Some(help) = Field::GpuDedicated.help() {
+            ui.label(help);
+        }
+    };
     if table_keys && consume(ui.ctx(), Modifiers::CTRL | Modifiers::SHIFT, Key::G) {
         state.analysis.open = true;
     }
@@ -489,6 +505,11 @@ pub(super) fn show(
                             Label::new(RichText::new(format!("PID {}", k.pid)).small().weak())
                                 .truncate(),
                         );
+                    }
+                    if let Some(comparison) = &vram_comparison {
+                        ui.separator();
+                        ui.add(Label::new(RichText::new(comparison).weak()).truncate())
+                            .on_hover_ui(|ui| vram_tooltip(ui, comparison));
                     }
                 });
             });
@@ -1060,7 +1081,11 @@ pub(super) fn show(
                                     StrokeKind::Inside,
                                 );
                             }
-                            let resp = if let Some(help) = f.help() {
+                            let resp = if f == Field::GpuDedicated
+                                && let Some(comparison) = &vram_comparison
+                            {
+                                resp.on_hover_ui(|ui| vram_tooltip(ui, comparison))
+                            } else if let Some(help) = f.help() {
                                 resp.on_hover_text(format!("{}\n{help}", f.title()))
                             } else if clipped_title {
                                 resp.on_hover_text(f.title())

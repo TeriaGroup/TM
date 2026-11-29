@@ -152,7 +152,7 @@ impl Field {
             }
             Self::GpuEngine => "Адаптер и движок, которому соответствует процент в столбце GPU.",
             Self::GpuDedicated => {
-                "Выделенная память GPU, учтённая за приложением. На дискретной карте это VRAM. В заголовке — фактически занято на картах."
+                "В заголовке — занятая выделенная память всех GPU. В строках — память, которую Windows учитывает за процессами. Один ресурс может учитываться у нескольких процессов, а для части памяти нет показаний по процессам."
             }
             Self::GpuShared => {
                 "Системная ОЗУ, используемая GPU. Показана отдельно от выделенной видеопамяти."
@@ -628,6 +628,8 @@ struct CachedListing {
 
 pub(super) struct Listing {
     pub source: Vec<usize>,
+    vram: Known<u64>,
+    pub vram_reported: usize,
     pub families: HashMap<usize, Usage>,
     pub family_keys: HashMap<usize, Vec<ProcessKey>>,
     positions: HashMap<ProcessKey, usize>,
@@ -645,9 +647,20 @@ impl Listing {
                 positions.insert(records[index].key, position);
             }
         }
+        // Sum the underlying matched PIDs, including folded groups and off-screen rows.
+        let mut vram = Known::default();
+        let mut vram_reported = 0;
+        for &i in &source {
+            let gpu = &records[i].graphics.gpu;
+            vram.add(gpu.dedicated, u64::saturating_add);
+            vram.missing |= gpu.partial[1];
+            vram_reported += usize::from(gpu.dedicated.is_some());
+        }
         Self {
             families: HashMap::new(),
             family_keys: HashMap::new(),
+            vram,
+            vram_reported,
             entries,
             matched: source.len(),
             source,
@@ -657,6 +670,16 @@ impl Listing {
     }
     pub fn position(&self, key: ProcessKey) -> Option<usize> {
         self.positions.get(&key).copied()
+    }
+    pub fn process_vram_label(&self) -> String {
+        let Some(bytes) = self.vram.value else {
+            return "—".into();
+        };
+        let mut label = crate::management::format_bytes(bytes as f64);
+        if self.vram.missing {
+            label.push('*');
+        }
+        label
     }
 }
 

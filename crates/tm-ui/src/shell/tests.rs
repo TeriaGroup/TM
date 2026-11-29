@@ -419,7 +419,10 @@ fn gpu_and_vram_headers_fit_the_initial_view_at_774_points_with_sidebar() {
         navigation_open: Some(true),
         ..Default::default()
     };
-    let records = [rows::tests::record(21005, 10, 0)];
+    let mut records = [rows::tests::record(21005, 10, 0)];
+    std::sync::Arc::make_mut(&mut records[0].graphics)
+        .gpu
+        .dedicated = Some(384 << 20);
     let frame = |s: &mut Shell| {
         let mut input = geometry_input(1., vec![]);
         input.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(774., 500.)));
@@ -438,6 +441,7 @@ fn gpu_and_vram_headers_fit_the_initial_view_at_774_points_with_sidebar() {
     for header in ["GPU", "Видеопамять"] {
         assert!(out.shapes.iter().any(|s|matches!(&s.shape,Shape::Text(t) if t.galley.job.text==header && !t.galley.elided && t.pos.x+t.galley.size().x<=s.clip_rect.right()+1. && t.pos.x+t.galley.size().x<=774.)),"unreachable {header}");
     }
+    assert!(out.shapes.iter().any(|s|matches!(&s.shape,Shape::Text(t) if t.galley.job.text=="Видеопамять: на GPU — · по процессам 384,0 МиБ")), "adapter and process memory need distinct labels even when one reading is unavailable");
 }
 
 fn geometry_input(scale: f32, events: Vec<Event>) -> RawInput {
