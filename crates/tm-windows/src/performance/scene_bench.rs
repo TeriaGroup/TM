@@ -102,6 +102,34 @@ pub enum Update {
     Phase(Stage),
     Reading(Stage, f64),
 }
+
+/// A completed 4K render or texture-copy batch for the timed PC workloads.
+pub(super) struct LoadRenderer {
+    renderer: Renderer,
+    copy: bool,
+}
+impl LoadRenderer {
+    pub fn new(key: &str, copy: bool, stop: &AtomicBool) -> Result<Self, String> {
+        let (renderer, _) = Renderer::new(key, [3840, 2160], stop)?;
+        renderer.check_frame(stop)?;
+        renderer.bind_material(!copy);
+        Ok(Self { renderer, copy })
+    }
+    pub fn batch(&self, stop: &AtomicBool) -> Result<u64, String> {
+        self.renderer.start_timing();
+        for i in 0..4 {
+            running(stop)?;
+            if self.copy {
+                self.renderer.copy(i);
+            } else {
+                self.renderer.draw();
+            }
+        }
+        // The suite uses wall time; waiting for the query prevents counting queued work.
+        self.renderer.finish_timing(stop)?;
+        Ok(if self.copy { 4 * TEXTURE_BYTES } else { 4 })
+    }
+}
 fn timed_batch(
     stage: Stage,
     renderer: &Renderer,

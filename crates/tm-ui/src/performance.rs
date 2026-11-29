@@ -15,6 +15,7 @@ mod profile;
 #[cfg(test)]
 mod regression;
 mod sample_plot;
+mod stress;
 
 use chart::Chart;
 use eframe::egui::{self, Align, Color32, Layout, Rect, RichText, Sense, Ui, Vec2};
@@ -27,6 +28,19 @@ use tm_windows::performance::{Kind, Resource, Series, Snapshot, Unit};
 type History = VecDeque<(Instant, Option<f64>)>;
 type Histories = BTreeMap<String, BTreeMap<String, History>>;
 pub const DEFAULT_DEVICE_WIDTH: f32 = 268.0;
+
+fn cpu_package_temp(cpu: &Resource) -> Option<f64> {
+    cpu.diagnostics
+        .sensors
+        .iter()
+        .filter(|m| {
+            m.series.unit == Unit::Celsius
+                && m.series.key.starts_with("cpu-")
+                && (m.series.key.ends_with("-temp") || m.series.key.ends_with("-tdie"))
+        })
+        .filter_map(|m| m.series.value.filter(|v| v.is_finite()))
+        .reduce(f64::max)
+}
 
 #[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -121,6 +135,7 @@ pub struct Performance {
     lab: lab::Views,
     bench: bench::Bench,
     graphics_test: graphics_test::Tool,
+    stress: stress::Tool,
     modules: modules::Modules,
     help: help::Help,
     paging: paging::View,
@@ -156,6 +171,7 @@ impl Default for Performance {
             episode_hotkey: false,
             bench: Default::default(),
             graphics_test: Default::default(),
+            stress: Default::default(),
             modules: Default::default(),
             help: Default::default(),
             paging: Default::default(),
@@ -187,6 +203,7 @@ impl Performance {
         paused: bool,
     ) {
         self.bench.poll();
+        self.stress.poll();
         self.graphics_test.paused_samples(worker, paused);
         self.graphics_test.poll();
         self.lab.hotspot.poll(ctx, || worker.check_hotspot());
@@ -294,6 +311,7 @@ impl Performance {
             return false;
         };
         match (target, r.kind) {
+            (D::Stress, Kind::Cpu) => self.lab.set_tab(Kind::Cpu, lab::Tab::Stress),
             (D::GraphicsTest, Kind::Gpu) => self.lab.set_tab(Kind::Gpu, lab::Tab::GraphicsTest),
             (D::Sensors, Kind::Cpu | Kind::Gpu) | (D::Smart, Kind::Disk) => {
                 self.lab.set_tab(r.kind, lab::Tab::Sensors)
@@ -356,6 +374,30 @@ impl Performance {
         if s.resources.is_empty() {
             ui.label("Windows не вернула устройств для этого снимка.");
             return;
+        }
+        if self.stress.active()
+            && (self.summary
+                || self.lab.selected(Kind::Cpu) != lab::Tab::Stress
+                || !s
+                    .resources
+                    .iter()
+                    .any(|r| r.key == self.selected && r.kind == Kind::Cpu))
+        {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Выполняется стресс-тест ПК.");
+                if let Some(cpu) = s.resources.iter().find(|r| r.kind == Kind::Cpu)
+                    && ui.button("Перейти к тесту").clicked()
+                {
+                    self.before_filter = None;
+                    query.clear();
+                    self.summary = false;
+                    self.selected.clone_from(&cpu.key);
+                    self.lab.set_tab(Kind::Cpu, lab::Tab::Stress);
+                }
+                if ui.button("Остановить тест").clicked() {
+                    self.stress.cancel();
+                }
+            });
         }
         if let Some(phase) = self.bench.ongoing()
             && let Some(memory) = s.resources.iter().find(|r| r.kind == Kind::Memory)
@@ -521,10 +563,12 @@ impl Performance {
                                      ui.checkbox(&mut freeze,"Зафиксировать снимок");
                                      let tab=self.paging.tab.visible(self.summary);
                                      let graphics=r.kind==Kind::Gpu && !self.summary && self.lab.selected(Kind::Gpu)==lab::Tab::GraphicsTest;
-                                     let can_copy=if graphics{self.graphics_test.has_report(&r.key)}else{r.kind!=Kind::Memory||tab!=paging::Tab::Test||self.bench.has_report()};
+                                     let stress=r.kind==Kind::Cpu && !self.summary && self.lab.selected(Kind::Cpu)==lab::Tab::Stress;
+                                     let can_copy=if stress{self.stress.has_report()}else if graphics{self.graphics_test.has_report(&r.key)}else{r.kind!=Kind::Memory||tab!=paging::Tab::Test||self.bench.has_report()};
                                      if ui.add_enabled(can_copy && !(r.kind==Kind::Memory && tab==paging::Tab::Diagnosis),egui::Button::new("Копировать показатели")).clicked()
                                     {
-                                        ui.ctx().copy_text(match (r.kind,tab){
+                                         ui.ctx().copy_text(match (r.kind,tab){
+                                             _ if stress=>self.stress.report(),
                                             _ if graphics=>self.graphics_test.report(&r.key).unwrap_or_default(),
                                             (Kind::Memory,paging::Tab::Paging)=>paging::report(s,r),
                                             (Kind::Memory,paging::Tab::Modules)=>self.modules.report(r),
@@ -624,13 +668,14 @@ impl Performance {
                                      paging::Tab::Paging=>{self.paging.show(ui,s,r,history,self.seconds,self.grid,self.summary,&mut self.help,&mut self.selected);return;}
                                     paging::Tab::Modules=>{self.modules.show(ui,r);return;}
                                      paging::Tab::Test=>{
-                                         let busy=self.graphics_test.active().is_some();
-                                         if busy{ui.weak("Идёт 3D-тест. Дождитесь его окончания или остановите замер.");}
+                                         let busy=self.graphics_test.active().is_some() || self.stress.active();
+                                         if busy{ui.weak("Дождитесь окончания другого теста или остановите его.");}
                                          ui.add_enabled_ui(!busy,|ui|self.bench.show(ui,r,frozen));return;
                                      }
                                     paging::Tab::Overview=>()
                                 }}
-                                 if advanced==lab::Tab::GraphicsTest {self.graphics_test.show(ui,&r.key,live,self.bench.ongoing().is_some());return;}
+                                 if advanced==lab::Tab::Stress {self.stress.show(ui,live,self.bench.ongoing().is_some() || self.graphics_test.active().is_some());return;}
+                                 if advanced==lab::Tab::GraphicsTest {self.graphics_test.show(ui,&r.key,live,self.bench.ongoing().is_some() || self.stress.active());return;}
                                  if advanced==lab::Tab::Profile {profile::show(ui,r);return;}
                                  if advanced==lab::Tab::Sensors {
                                      if r.kind==Kind::Disk{lab::smart(ui,r,&mut self.help,s);}else{self.lab.sensors(ui,r,history,s.at,self.seconds,self.grid);}

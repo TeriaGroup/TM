@@ -1,7 +1,7 @@
 use eframe::egui::{self, Ui};
 use std::{fmt::Write, time::Instant};
 use tm_windows::performance::{
-    Kind, Resource, Snapshot, Unit,
+    Kind, Snapshot, Unit,
     scene_bench::soak::{Config, Progress},
 };
 
@@ -127,16 +127,7 @@ impl Record {
             .find(|r| r.kind == Kind::Gpu && r.key == key);
         let series = |key: &str| gpu?.series.iter().find(|m| m.key == key)?.value;
         let sensor = |key: &str| gpu?.diagnostics.get(key)?.series.value;
-        let cpu_temp = cpu
-            .into_iter()
-            .flat_map(|r: &Resource| r.diagnostics.sensors.iter())
-            .filter(|m| {
-                m.series.unit == Unit::Celsius
-                    && m.series.key.starts_with("cpu-")
-                    && (m.series.key.ends_with("-temp") || m.series.key.ends_with("-tdie"))
-            })
-            .filter_map(|m| m.series.value)
-            .reduce(f64::max);
+        let cpu_temp = cpu.and_then(crate::performance::cpu_package_temp);
         self.latest = [
             s.cpu_percent.map(f64::from),
             series("busy"),

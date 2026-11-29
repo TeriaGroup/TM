@@ -24,6 +24,11 @@
                  Condition="TMRouteFiltered OR (TMRouteExists AND NOT (TMCurrentRoute ~= TMExpectedRoute))"/>
     <SetVariable Id="InitialSystemChoice" After="SystemRouteOccupied" Variable="TMUseSystem" Type="numeric" Value="1"
                  Condition="TMRouteExists AND TMCurrentRoute ~= TMExpectedRoute AND NOT TMRouteOccupied"/>
+    <util:RegistrySearch Id="ExistingTM" After="InitialSystemChoice" Root="HKLM" Key="Software\DUFA14\TM"
+                         Value="Installed" Variable="TMAlreadyInstalled" Result="exists" Bitness="always64"/>
+    <!-- Full UI only: leave unattended installs and existing users' choices unchanged. -->
+    <SetVariable Id="FreshSystemChoice" After="ExistingTM" Variable="TMUseSystem" Type="numeric" Value="1"
+                 Condition="WixBundleUILevel = 4 AND NOT WixBundleInstalled AND NOT TMAlreadyInstalled AND NOT TMRouteExists AND NOT TMRouteOccupied"/>
     <util:RegistrySearch Id="OwnedUserMenu" Root="HKCU" Key="Software\DUFA14\TM\StartMenuChoice"
           Value="Enabled" Variable="TMMenuOwned" Result="exists" Bitness="always64"/>
     <SetVariable Id="InitialUserMenuChoice" After="OwnedUserMenu" Variable="TMUseStartMenu" Value="1"

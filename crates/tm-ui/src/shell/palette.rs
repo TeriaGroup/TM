@@ -17,6 +17,7 @@ pub enum Destination {
     ScalingTest,
     HashTest,
     GraphicsTest,
+    Stress,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Command {
@@ -176,11 +177,18 @@ impl Shell {
                 );
             }
             match r.kind {
-                Kind::Cpu => add(
-                    Destination::Sensors,
-                    format!("Датчики: {label}"),
-                    "cpu температура питание процессор цп",
-                ),
+                Kind::Cpu => {
+                    add(
+                        Destination::Sensors,
+                        format!("Датчики: {label}"),
+                        "cpu температура питание процессор цп",
+                    );
+                    add(
+                        Destination::Stress,
+                        "Стресс-тесты ПК".into(),
+                        "нагрузка benchmark cpu gpu ram диск стабильность производительность",
+                    );
+                }
                 Kind::Gpu => {
                     add(
                         Destination::Sensors,

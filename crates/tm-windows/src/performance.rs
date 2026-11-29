@@ -15,6 +15,7 @@ mod pcie;
 mod pdh;
 mod pnp;
 mod storage;
+pub mod stress;
 mod thermal;
 mod usb;
 
