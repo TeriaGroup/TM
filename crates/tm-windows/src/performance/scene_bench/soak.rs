@@ -1,5 +1,7 @@
 //! Sustained, unscored 4K rendering and GPU memory pattern verification.
+mod display;
 mod memory;
+mod window;
 
 use super::{Renderer, Scene, running};
 use memory::Pool;
@@ -18,6 +20,7 @@ pub struct Config {
     pub seconds: u32,
     pub percent: u32,
     pub intensive: bool,
+    pub show_scene: bool,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -25,6 +28,7 @@ impl Default for Config {
             seconds: 30,
             percent: 50,
             intensive: false,
+            show_scene: true,
         }
     }
 }
@@ -35,8 +39,13 @@ impl Config {
         } else {
             "умеренная"
         };
+        let display = if self.show_scene {
+            "с окном сцены"
+        } else {
+            "без окна сцены"
+        };
         format!(
-            "{} с · {} % свободного бюджета после резерва · {pace} нагрузка",
+            "{} с · {} % свободного бюджета после резерва · {pace} нагрузка · {display}",
             self.seconds, self.percent
         )
     }
@@ -48,6 +57,8 @@ pub struct Progress {
     /// Cumulative bytes successfully compared, including repeated sweeps.
     pub checked_bytes: u64,
     pub frames: u64,
+    /// Under-load frames accepted by DXGI for presentation (not the monitor's refresh count).
+    pub presented_frames: u64,
     pub elapsed: Duration,
 }
 impl Progress {
@@ -87,7 +98,7 @@ pub fn run(
     key: &str,
     config: Config,
     stop: &AtomicBool,
-    mut send: impl FnMut(Progress),
+    send: impl FnMut(Progress),
 ) -> Result<(), String> {
     running(stop)?;
     if !matches!(config.seconds, 30 | 120 | 600) || !matches!(config.percent, 25 | 50 | 75) {
@@ -95,16 +106,33 @@ pub fn run(
     }
     let (renderer, desc) = Renderer::new(key, [3840, 2160], stop)?;
     renderer.check_frame(stop)?;
+    let dedicated = desc.DedicatedVideoMemory as u64;
+    if config.show_scene {
+        window::with_window(stop, |window| {
+            let mut display = display::Display::new(&renderer, window)
+                .map_err(|e| format!("Подготовка вывода сцены: {e}"))?;
+            window.show();
+            display.present(&renderer)?;
+            exercise(&renderer, dedicated, config, stop, Some(display), send)
+        })
+    } else {
+        exercise(&renderer, dedicated, config, stop, None, send)
+    }
+}
+fn exercise(
+    renderer: &Renderer,
+    dedicated: u64,
+    config: Config,
+    stop: &AtomicBool,
+    mut display: Option<display::Display<'_>>,
+    mut send: impl FnMut(Progress),
+) -> Result<(), String> {
     let available = || {
         let b = renderer.budget()?;
-        Ok::<_, String>(free_budget(
-            b.Budget,
-            b.CurrentUsage,
-            desc.DedicatedVideoMemory as u64,
-        ))
+        Ok::<_, String>(free_budget(b.Budget, b.CurrentUsage, dedicated))
     };
     let count = block_count(available()?, config.percent)?;
-    let mut pool = Pool::new(&renderer)?;
+    let mut pool = Pool::new(renderer)?;
     let mut p = Progress {
         target_bytes: count as u64 * BLOCK_BYTES,
         ..Default::default()
@@ -116,7 +144,7 @@ pub fn run(
             return Err("Локальный бюджет VRAM уменьшился при выделении памяти.".into());
         }
         let batch = Instant::now();
-        pool.allocate(&renderer, stop)?;
+        pool.allocate(renderer, stop)?;
         p.allocated_bytes += BLOCK_BYTES;
         send(p);
         rest(batch.elapsed(), config.intensive, stop)?;
@@ -175,6 +203,9 @@ pub fn run(
                 pool.exercise(&renderer.ctx, index, p.sweeps() as u32, false, stop)?;
                 p.frames += 4;
                 p.checked_bytes += BLOCK_BYTES;
+                if let Some(display) = &mut display {
+                    p.presented_frames += u64::from(display.present(renderer)?);
+                }
                 index = (index + 1) % count;
                 rest(batch.elapsed(), config.intensive, stop)?;
             }

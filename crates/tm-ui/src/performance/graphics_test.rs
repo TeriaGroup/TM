@@ -288,6 +288,7 @@ impl Tool {
         } else {
             ui.label(scene_bench::PRESET);
             ui.weak("ЦП рассчитывает движение объектов. GPU рисует текстурированную сцену с 16 источниками света. Финальный замер включает расчёт, передачу координат и завершение отрисовки пакетами по 8 кадров. Сцена рисуется вне экрана, без VSync.");
+            ui.weak("Для визуальной проверки на артефакты выберите «Нагрузка и VRAM».");
         }
         let gpu = live
             .resources
@@ -485,6 +486,7 @@ mod tests {
             seconds: 120,
             percent: 75,
             intensive: true,
+            show_scene: true,
         }));
         let mut tool = Tool::default();
         tool.trials.insert(gpu.key.clone(), trial);
@@ -499,6 +501,7 @@ mod tests {
             allocated_bytes: 4 << 30,
             checked_bytes: 6 << 30,
             frames: 384,
+            presented_frames: 64,
             elapsed: Duration::from_secs(7),
         }))
         .unwrap();
@@ -508,6 +511,7 @@ mod tests {
         let report = tool.report(&gpu.key).unwrap();
         assert!(report.contains(stress::NAME) && report.contains("120 с · 75 %"));
         assert!(report.contains("полных проходов: 1") && report.contains("384"));
+        assert!(report.contains("передано на экран: 64"));
         assert!(report.contains("остановлен") && !report.contains("100 ×"));
         assert!(tool.active().is_none());
     }

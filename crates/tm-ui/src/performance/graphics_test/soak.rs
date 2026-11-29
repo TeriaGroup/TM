@@ -31,6 +31,10 @@ pub(super) fn settings(ui: &mut Ui, config: &mut Config) {
         "После каждого пакета тест отдыхает столько же, сколько работал. Размер пула VRAM от этого не меняется."
     };
     ui.weak(pacing);
+    ui.checkbox(&mut config.show_scene, "Показывать сцену в отдельном окне");
+    if config.show_scene {
+        ui.weak("В окне вращается сетка текстурированных кубов. Разверните его, чтобы рассмотреть мерцание, полосы или искажения. Esc или закрытие окна остановит тест.");
+    }
 }
 
 #[cfg(test)]
@@ -148,9 +152,13 @@ impl Record {
             }
         }
     }
-    fn lines(&self) -> [String; 3] {
+    fn lines(&self) -> [String; 4] {
         let p = self.progress;
         let bytes = |v: u64| Unit::Bytes.format(Some(v as f64));
+        let mut frames = format!("Кадров 4K отрисовано: {}", p.frames);
+        if self.config.show_scene {
+            let _ = write!(frames, " · передано на экран: {}", p.presented_frames);
+        }
         [
             self.config.label(),
             format!(
@@ -160,12 +168,12 @@ impl Record {
                 bytes(p.checked_bytes.min(p.target_bytes))
             ),
             format!(
-                "Под нагрузкой: {:.1} с · кадров 4K: {} · полных проходов: {} · сверено всего: {}",
+                "Под нагрузкой: {:.1} с · полных проходов: {} · сверено всего: {}",
                 p.elapsed.as_secs_f64(),
-                p.frames,
                 p.sweeps(),
                 bytes(p.checked_bytes)
             ),
+            frames,
         ]
     }
     pub fn append_report(&self, text: &mut String) {
