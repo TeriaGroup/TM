@@ -72,22 +72,15 @@ impl List {
         if p.io != IoStatus::Live {
             ui.label(status(p));
         } else if let Some(total) = p.rates() {
-            let (read, write) = p
-                .processes
-                .iter()
-                .filter_map(|p| p.page_io)
-                .fold((total.read, total.write), |(r, w), io| {
-                    (r - io.read, w - io.write)
-                });
             ui.horizontal_wrapped(|ui| {
                 ui.strong(format!("Чтение: {}", rate(Some(total.read))));
                 ui.strong(format!("Запись: {}", rate(Some(total.write))));
             });
-            if read > 0.5 || write > 0.5 {
+            if let Some(rest) = p.unattributed(total) {
                 ui.weak(format!(
                     "Без подтверждённого инициатора: чтение {}, запись {}.",
-                    rate(Some(read.max(0.))),
-                    rate(Some(write.max(0.)))
+                    rate(Some(rest.read)),
+                    rate(Some(rest.write))
                 ));
             }
         }

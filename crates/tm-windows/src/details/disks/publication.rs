@@ -15,6 +15,8 @@ const CAP: usize = 256 * 1024;
 #[derive(Serialize, Deserialize)]
 struct Frame {
     at: u64,
+    #[serde(default)]
+    interval: Option<Duration>,
     io: IoStatus,
     files: Vec<(String, Option<FileRate>)>,
     issuers: Vec<(u32, u64, FileRate)>,
@@ -72,6 +74,7 @@ impl Service {
         }
         Frame {
             at: crate::performance::hotspot::millis(),
+            interval: p.io_interval,
             io: p.io,
             files: p
                 .files
@@ -175,6 +178,10 @@ fn apply(p: &mut Paging, f: Frame, now: u64) {
         file.rate = measured[&file.path];
     }
     p.io = f.io;
+    p.publication_ms = Some(f.at);
+    p.io_interval = f
+        .interval
+        .filter(|v| !v.is_zero() && *v <= crate::performance::paging::MAX_RATE_GAP);
     if f.io != IoStatus::Live {
         return;
     }
@@ -205,6 +212,7 @@ mod tests {
         };
         let frame = || Frame {
             at: 20_000,
+            interval: Some(Duration::from_secs(2)),
             io: IoStatus::Live,
             files: vec![(path.into(), Some(reading))],
             issuers: vec![(42, 500, reading)],
@@ -240,10 +248,19 @@ mod tests {
         apply(&mut p, other, 20_200);
         assert!(p.rates().is_none());
         apply(&mut p, frame(), 20_200);
+        assert_eq!(p.io_interval, Some(Duration::from_secs(2)));
+        assert_eq!(p.publication_ms, Some(20_000));
+        assert!(p.unattributed(p.rates().unwrap()).is_none());
         assert_eq!(p.processes[0].page_io, Some(reading));
         let mut reused = desktop(Some(501));
         apply(&mut reused, frame(), 20_200);
         assert_eq!(reused.rates(), Some(reading));
+        assert_eq!(reused.unattributed(reused.rates().unwrap()), Some(reading));
         assert!(reused.processes[0].page_io.is_none());
+        let mut old = serde_json::to_value(frame()).unwrap();
+        old.as_object_mut().unwrap().remove("interval");
+        apply(&mut p, serde_json::from_value(old).unwrap(), 20_201);
+        assert!(p.io_interval.is_none());
+        assert_eq!(p.rates(), Some(reading));
     }
 }

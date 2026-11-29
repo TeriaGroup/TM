@@ -374,6 +374,8 @@ impl DiskSampler {
         }
         let now = Instant::now();
         let dt = self.page_at.replace(now).map(|v| now.duration_since(v));
+        p.io_interval =
+            dt.filter(|v| !v.is_zero() && *v <= crate::performance::paging::MAX_RATE_GAP);
         let stats = page_io::trace_stats(&self.trace_name);
         let loss = stats.map(|(_, v)| v);
         let continuous = loss.is_some() && (self.last_loss == loss || dt.is_none());

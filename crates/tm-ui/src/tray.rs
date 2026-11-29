@@ -15,7 +15,13 @@ use windows_sys::{
 const CALLBACK: u32 = WM_APP + 513;
 const HIDE: u32 = WM_APP + 514;
 const SUBCLASS: usize = 0x544d;
+const EPISODE_HOTKEY: i32 = 0x544e;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_F9,
+};
 struct State {
+    hotkey: Cell<bool>,
+    recorder: crate::performance::diagnosis::Shared,
     window: HWND,
     hide_minimized: Cell<bool>,
     installed: Cell<bool>,
@@ -60,8 +66,14 @@ impl State {
     }
 }
 impl Tray {
-    pub fn new(hwnd: HWND, ctx: eframe::egui::Context) -> Option<Self> {
+    pub fn new(
+        hwnd: HWND,
+        ctx: eframe::egui::Context,
+        recorder: crate::performance::diagnosis::Shared,
+    ) -> Option<Self> {
         let state = Box::new(State {
+            hotkey: Cell::new(false),
+            recorder,
             window: hwnd,
             hide_minimized: Cell::new(false),
             installed: Cell::new(false),
@@ -83,6 +95,16 @@ impl Tray {
         {
             return None;
         }
+        state.hotkey.set(
+            unsafe {
+                RegisterHotKey(
+                    hwnd,
+                    EPISODE_HOTKEY,
+                    MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
+                    u32::from(VK_F9),
+                )
+            } != 0,
+        );
         state.install();
         Some(Self(state))
     }
@@ -91,6 +113,9 @@ impl Tray {
     }
     pub fn appearance_changed(&self) -> bool {
         self.0.changed.replace(false)
+    }
+    pub fn has_hotkey(&self) -> bool {
+        self.0.hotkey.get()
     }
     pub fn take_page(&self) -> Option<crate::shell::Page> {
         self.0.page.take()
@@ -120,6 +145,9 @@ impl Tray {
 impl Drop for Tray {
     fn drop(&mut self) {
         unsafe {
+            if self.0.hotkey.get() {
+                UnregisterHotKey(self.0.window, EPISODE_HOTKEY);
+            }
             RemoveWindowSubclass(self.0.window, Some(procedure), SUBCLASS);
             Shell_NotifyIconW(NIM_DELETE, &self.0.data(""));
         }
@@ -139,6 +167,14 @@ unsafe extern "system" fn procedure(
             state.install();
         }
         match msg {
+            WM_HOTKEY if wp == EPISODE_HOTKEY as usize => {
+                let mark = std::time::Instant::now();
+                if let Ok(mut data) = state.recorder.lock() {
+                    data.mark(mark);
+                }
+                state.ctx.request_repaint();
+                return 0;
+            }
             WM_SETTINGCHANGE
             | WM_THEMECHANGED
             | WM_SYSCOLORCHANGE

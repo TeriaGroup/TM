@@ -8,6 +8,40 @@ fn frame(shell: &mut Shell, ctx: &Context, events: Vec<Event>) -> Vec<Action> {
     a
 }
 #[test]
+fn ready_update_explains_the_exit_action_and_keeps_error_controls_separate() {
+    let ctx = geometry_context(false);
+    ctx.enable_accesskit();
+    let mut s = Shell {
+        ready_update: Some(semver::Version::new(1, 2, 3)),
+        install_update_on_close: true,
+        ..Default::default()
+    };
+    let labels = |s: &mut Shell| {
+        ctx.begin_pass(geometry_input(1., vec![]));
+        s.show(&ctx, &[], 1, Totals::default(), |_, _, _| {});
+        ctx.end_pass()
+            .platform_output
+            .accesskit_update
+            .unwrap()
+            .nodes
+            .into_iter()
+            .filter_map(|(_, n)| n.label().or(n.value()).map(str::to_owned))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let warning = labels(&mut s);
+    assert!(warning.contains("Обновление при выходе") && warning.contains("Копировать сообщение"));
+    assert!(!warning.contains("Копировать ошибку"));
+    s.install_update_on_close = false;
+    let info = labels(&mut s);
+    assert!(
+        info.contains("Обновление готово") && info.contains("Начать установку можно в параметрах")
+    );
+    s.notice = Some("Не удалось сохранить настройки".into());
+    assert!(labels(&mut s).contains("Копировать ошибку"));
+    assert!(s.ready_update.is_some());
+}
+#[test]
 fn commands_can_be_cancelled_then_invoked_without_changing_the_process_query() {
     let ctx = geometry_context(false);
     let mut s = Shell {

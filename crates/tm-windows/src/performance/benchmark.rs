@@ -27,6 +27,8 @@ pub struct WorkerCpu {
 #[derive(Clone, Copy, Debug)]
 pub struct Placement {
     pub cpu: Option<WorkerCpu>,
+    /// Capacity of each data or unified cache visible to the reference logical CPU.
+    pub caches: [Option<usize>; 3],
     pub largest_cache: Option<usize>,
 }
 fn pin_to(cpu: WorkerCpu) -> Option<(Pin, PROCESSOR_NUMBER)> {
@@ -151,6 +153,7 @@ pub fn run_threaded(
             }
         });
     placed(Placement {
+        caches,
         cpu: bound.as_ref().map(|(_, p)| WorkerCpu {
             group: p.Group,
             number: p.Number,

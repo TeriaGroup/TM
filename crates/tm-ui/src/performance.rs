@@ -1,7 +1,9 @@
 mod bench;
 mod chart;
 mod devices;
+pub(crate) mod diagnosis;
 mod disk_temperature;
+mod graphics_test;
 mod help;
 mod hotspot;
 #[cfg(test)]
@@ -12,6 +14,7 @@ mod paging;
 mod profile;
 #[cfg(test)]
 mod regression;
+mod sample_plot;
 
 use chart::Chart;
 use eframe::egui::{self, Align, Color32, Layout, Rect, RichText, Sense, Ui, Vec2};
@@ -112,8 +115,12 @@ impl Theme {
     }
 }
 pub struct Performance {
+    pub(crate) recorder: diagnosis::Shared,
+    diagnosis: diagnosis::View,
+    pub(crate) episode_hotkey: bool,
     lab: lab::Views,
     bench: bench::Bench,
+    graphics_test: graphics_test::Tool,
     modules: modules::Modules,
     help: help::Help,
     paging: paging::View,
@@ -144,7 +151,11 @@ impl Default for Performance {
     fn default() -> Self {
         Self {
             lab: Default::default(),
+            recorder: Default::default(),
+            diagnosis: Default::default(),
+            episode_hotkey: false,
             bench: Default::default(),
+            graphics_test: Default::default(),
             modules: Default::default(),
             help: Default::default(),
             paging: Default::default(),
@@ -169,11 +180,15 @@ impl Default for Performance {
 }
 
 impl Performance {
-    pub fn inspecting_paging(&self) -> bool {
-        self.frozen.is_none() && self.selected == "ram" && self.paging.tab == paging::Tab::Paging
-    }
-    pub fn poll_tools(&mut self, ctx: &egui::Context, worker: &crate::worker::Worker) {
+    pub fn poll_tools(
+        &mut self,
+        ctx: &egui::Context,
+        worker: &crate::worker::Worker,
+        paused: bool,
+    ) {
         self.bench.poll();
+        self.graphics_test.paused_samples(worker, paused);
+        self.graphics_test.poll();
         self.lab.hotspot.poll(ctx, || worker.check_hotspot());
     }
     pub fn preferences(&self) -> GraphPreferences {
@@ -201,6 +216,7 @@ impl Performance {
         self.devices.set_preferred(width);
     }
     pub fn ingest(&mut self, s: Snapshot) {
+        self.graphics_test.observe(&s);
         if self.latest.as_ref().is_some_and(|last| last.at > s.at) {
             return;
         }
@@ -278,13 +294,22 @@ impl Performance {
             return false;
         };
         match (target, r.kind) {
+            (D::GraphicsTest, Kind::Gpu) => self.lab.set_tab(Kind::Gpu, lab::Tab::GraphicsTest),
             (D::Sensors, Kind::Cpu | Kind::Gpu) | (D::Smart, Kind::Disk) => {
                 self.lab.set_tab(r.kind, lab::Tab::Sensors)
             }
             (D::Profile, Kind::Cpu | Kind::Gpu) => self.lab.set_tab(r.kind, lab::Tab::Profile),
-            (D::MemoryTest, Kind::Memory) => self.paging.tab = paging::Tab::Test,
+            (D::MemoryTest | D::ScalingTest | D::HashTest, Kind::Memory) => {
+                self.paging.tab = paging::Tab::Test;
+                self.bench.select(match target {
+                    D::HashTest => bench::Test::Hash,
+                    D::ScalingTest => bench::Test::Scaling,
+                    _ => bench::Test::Standard,
+                });
+            }
             (D::Modules, Kind::Memory) => self.paging.tab = paging::Tab::Modules,
             (D::Paging, Kind::Memory) => self.paging.tab = paging::Tab::Paging,
+            (D::Diagnosis, Kind::Memory) => self.paging.tab = paging::Tab::Diagnosis,
             (D::Overview, Kind::Memory) => self.paging.tab = paging::Tab::Overview,
             (D::Overview, k) => self.lab.set_tab(k, lab::Tab::Overview),
             _ => return false,
@@ -337,13 +362,35 @@ impl Performance {
             && (self.summary || self.selected != memory.key || self.paging.tab != paging::Tab::Test)
         {
             ui.horizontal_wrapped(|ui| {
-                ui.label(format!("Тест памяти · {phase}"));
+                ui.label(format!("Тест производительности · {phase}"));
                 if ui.button("Перейти к замеру").clicked() {
                     self.selected.clone_from(&memory.key);
                     self.before_filter = None;
                     query.clear();
                     self.summary = false;
                     self.paging.tab = paging::Tab::Test;
+                }
+            });
+        }
+        if let Some(key) = self.graphics_test.active().map(str::to_owned)
+            && (self.summary
+                || self.selected != key
+                || self.lab.selected(Kind::Gpu) != lab::Tab::GraphicsTest
+                || !s.resources.iter().any(|r| r.key == key))
+        {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Выполняется 3D-тест системы.");
+                if s.resources.iter().any(|r| r.key == key)
+                    && ui.button("Перейти к 3D-тесту").clicked()
+                {
+                    self.selected = key;
+                    self.before_filter = None;
+                    query.clear();
+                    self.summary = false;
+                    self.lab.set_tab(Kind::Gpu, lab::Tab::GraphicsTest);
+                }
+                if ui.button("Остановить 3D-тест").clicked() {
+                    self.graphics_test.cancel();
                 }
             });
         }
@@ -473,10 +520,12 @@ impl Performance {
                                   ui.menu_button("Вид", |ui| {egui::ScrollArea::vertical().id_salt("performance-views").max_height((ui.ctx().screen_rect().height()-40.).max(50.)).show(ui,|ui|{
                                      ui.checkbox(&mut freeze,"Зафиксировать снимок");
                                      let tab=self.paging.tab.visible(self.summary);
-                                     let can_copy=r.kind!=Kind::Memory||tab!=paging::Tab::Test||self.bench.has_report();
-                                     if ui.add_enabled(can_copy,egui::Button::new("Копировать показатели")).on_disabled_hover_text("Сначала запустите тест памяти.").clicked()
+                                     let graphics=r.kind==Kind::Gpu && !self.summary && self.lab.selected(Kind::Gpu)==lab::Tab::GraphicsTest;
+                                     let can_copy=if graphics{self.graphics_test.has_report(&r.key)}else{r.kind!=Kind::Memory||tab!=paging::Tab::Test||self.bench.has_report()};
+                                     if ui.add_enabled(can_copy && !(r.kind==Kind::Memory && tab==paging::Tab::Diagnosis),egui::Button::new("Копировать показатели")).clicked()
                                     {
                                         ui.ctx().copy_text(match (r.kind,tab){
+                                            _ if graphics=>self.graphics_test.report(&r.key).unwrap_or_default(),
                                             (Kind::Memory,paging::Tab::Paging)=>paging::report(s,r),
                                             (Kind::Memory,paging::Tab::Modules)=>self.modules.report(r),
                                              (Kind::Memory,paging::Tab::Test)=>self.bench.report(),
@@ -571,11 +620,17 @@ impl Performance {
                             .auto_shrink([false, false])
                             .show_viewport(ui, |ui, viewport| {
                                  if r.kind==Kind::Memory {match view_tab{
+                                     paging::Tab::Diagnosis=>{self.diagnosis.show(ui,&self.recorder,self.episode_hotkey);return;}
                                      paging::Tab::Paging=>{self.paging.show(ui,s,r,history,self.seconds,self.grid,self.summary,&mut self.help,&mut self.selected);return;}
                                     paging::Tab::Modules=>{self.modules.show(ui,r);return;}
-                                     paging::Tab::Test=>{self.bench.show(ui,r,frozen);return;}
+                                     paging::Tab::Test=>{
+                                         let busy=self.graphics_test.active().is_some();
+                                         if busy{ui.weak("Идёт 3D-тест. Дождитесь его окончания или остановите замер.");}
+                                         ui.add_enabled_ui(!busy,|ui|self.bench.show(ui,r,frozen));return;
+                                     }
                                     paging::Tab::Overview=>()
                                 }}
+                                 if advanced==lab::Tab::GraphicsTest {self.graphics_test.show(ui,&r.key,live,self.bench.ongoing().is_some());return;}
                                  if advanced==lab::Tab::Profile {profile::show(ui,r);return;}
                                  if advanced==lab::Tab::Sensors {
                                      if r.kind==Kind::Disk{lab::smart(ui,r,&mut self.help,s);}else{self.lab.sensors(ui,r,history,s.at,self.seconds,self.grid);}
@@ -607,7 +662,8 @@ impl Performance {
                                      78.0 + (r.details.len() + temperature_rows) as f32 * row_height
                                 };
                                 let budget = (viewport.height() - detail_height - 28.0).max(132.0);
-                                let height = (budget - 21.0).max(108.0);
+                                 let height = (budget - 21.0).max(108.0);
+                                 let mut memory_plot = None;
                                  if r.series.is_empty(){ui.weak("Нет счётчиков для графика");}else{match r.kind {
                                     Kind::Cpu
                                         if self.cpu_mode != CpuView::Overall
@@ -653,9 +709,14 @@ impl Performance {
                                             .extend(r.series.iter().filter(|m| m.key == "kernel"));
                                         chart(ui, &metrics, height);
                                     }
-                                    Kind::Memory => {
-                                        chart(ui, &[&r.series[0]], (height - 55.0).max(108.0));
-                                        composition(ui, &r.composition, theme,&mut self.help,s);
+                                     Kind::Memory => {
+                                         // The legend, wrapped properties and font metrics all affect the footer.
+                                         // Use its laid-out height instead of guessing how many text rows it needs.
+                                         let id = ui.id().with(("memory-overview-footer", self.summary));
+                                         let footer = ui.data(|d| d.get_temp::<f32>(id));
+                                         let plot = footer.map_or(height - 55., |h| (viewport.height() - h - 1.).floor()).max(96.);
+                                         chart(ui, &[&r.series[0]], plot);
+                                         memory_plot = Some((id, footer, plot));
                                     }
                                      Kind::Network => {
                                          chart(ui, &r.series.iter().collect::<Vec<_>>(), height)
@@ -787,7 +848,10 @@ impl Performance {
                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                          ui.label(RichText::new(if frozen||s.at.elapsed().as_secs()>7{"На момент снимка"}else{"Сейчас"}).small().weak());
                                      });
-                                });}
+                                 });}
+                                 if memory_plot.is_some() {
+                                     composition(ui, &r.composition, theme, &mut self.help, s);
+                                 }
                                 if !self.summary {
                                     ui.add_space(8.0);
                                     ui.horizontal_wrapped(|ui| {
@@ -814,24 +878,20 @@ impl Performance {
                                          disk_temperature::show(ui, r, &mut self.help, s);
                                          ui.add_space(8.);
                                      }
-                                     egui::Grid::new(("device_properties",&r.key))
-                                         .num_columns(2)
-                                         .max_col_width((ui.available_width()*0.5-12.).max(48.))
-                                        .spacing([20.0, 4.0])
-                                        .show(ui, |ui| {
-                                            for (idx,(key, value)) in r.details.iter().enumerate() {
-                                                let name=ui.label(RichText::new(key).weak());
-                                                let cell = ui.label(value);
-                                                self.help.attach(ui,name.rect.union(cell.rect),(&r.key,key,idx),r.kind,key,value,s);
-                                                ui.end_row();
-                                            }
-                                         });
+                                      device_properties(ui, r, &mut self.help, s);
                                      if r.kind==Kind::Disk && r.details.iter().any(|(k,v)|k=="Файл подкачки" && v=="Да"){
                                          let target=s.resources.iter().find(|r|r.kind==Kind::Memory);
                                          if ui.add_enabled(target.is_some()&&r.disk_index.is_some(),egui::Button::new("Разобрать подкачку")).on_disabled_hover_text("Не удалось сопоставить накопитель с данными о памяти.").clicked() && let Some(ram)=target{
                                              self.paging.disk=r.disk_index;self.selected.clone_from(&ram.key);self.paging.tab=paging::Tab::Paging;
-                                         }
+                                      }
+                                 }
+                                 if let Some((id, previous, plot)) = memory_plot {
+                                     let footer = ui.min_size().y - plot;
+                                     if previous.is_none_or(|h| (h-footer).abs() > 0.5) {
+                                         ui.data_mut(|d| d.insert_temp(id, footer));
+                                         ui.ctx().request_repaint();
                                      }
+                                 }
                                 }
                             });
                     });
@@ -974,6 +1034,40 @@ fn driver_report(r: &Resource) -> String {
         )
         .collect::<Vec<_>>()
         .join("\r\n")
+}
+
+fn device_properties(ui: &mut Ui, r: &Resource, help: &mut help::Help, s: &Snapshot) {
+    let mut block = |ui: &mut Ui, start: usize, rows: &[(String, String)]| {
+        egui::Grid::new(("device_properties", &r.key, start))
+            .num_columns(2)
+            .max_col_width((ui.available_width() * 0.5 - 12.).max(48.))
+            .spacing([20., 4.])
+            .show(ui, |ui| {
+                for (offset, (key, value)) in rows.iter().enumerate() {
+                    let name = ui.label(RichText::new(key).weak());
+                    let cell = ui.label(value);
+                    help.attach(
+                        ui,
+                        name.rect.union(cell.rect),
+                        (&r.key, key, start + offset),
+                        r.kind,
+                        key,
+                        value,
+                        s,
+                    );
+                    ui.end_row();
+                }
+            });
+    };
+    if r.kind == Kind::Memory && ui.available_width() >= 740. && r.details.len() > 1 {
+        let (left, right) = r.details.split_at(r.details.len().div_ceil(2));
+        ui.columns(2, |cols| {
+            block(&mut cols[0], 0, left);
+            block(&mut cols[1], left.len(), right);
+        });
+    } else {
+        block(ui, 0, &r.details);
+    }
 }
 
 fn composition(

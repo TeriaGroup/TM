@@ -10,9 +10,13 @@ pub enum Destination {
     Sensors,
     Modules,
     Paging,
+    Diagnosis,
     Smart,
     Profile,
     MemoryTest,
+    ScalingTest,
+    HashTest,
+    GraphicsTest,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Command {
@@ -177,16 +181,38 @@ impl Shell {
                     format!("Датчики: {label}"),
                     "cpu температура питание процессор цп",
                 ),
-                Kind::Gpu => add(
-                    Destination::Sensors,
-                    format!("Датчики: {label}"),
-                    "gpu видеокарта температура hotspot напряжение vcore вентилятор",
-                ),
+                Kind::Gpu => {
+                    add(
+                        Destination::Sensors,
+                        format!("Датчики: {label}"),
+                        "gpu видеокарта температура hotspot напряжение vcore вентилятор",
+                    );
+                    add(
+                        Destination::GraphicsTest,
+                        format!("3D-тест: {label}"),
+                        "3d графика производительность fps gpu cpu цп видеопамять бенчмарк",
+                    );
+                }
                 Kind::Memory => {
+                    add(
+                        Destination::Diagnosis,
+                        "Диагностика памяти".into(),
+                        "подкачка всплеск журнал рост нехватка эпизод тормозит",
+                    );
                     add(
                         Destination::MemoryTest,
                         "Проверить скорость памяти".into(),
                         "тест памяти озу ram задержка бенчмарк пропускная способность",
+                    );
+                    add(
+                        Destination::ScalingTest,
+                        "Масштабирование памяти по потокам".into(),
+                        "тест ram потоки пропускная способность задержка",
+                    );
+                    add(
+                        Destination::HashTest,
+                        "Тест ЦП: SHA-256".into(),
+                        "тест процессора производительность хеширование cpu sha256",
                     );
                     add(
                         Destination::Modules,

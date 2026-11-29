@@ -80,9 +80,10 @@ pub(super) fn disks(
             write.get(name).copied(),
             None,
         ));
+        r.diagnostics.disk_latency_ms = latency.get(name).map(|v| v * 1000.0);
         r.add(
             "Среднее время ответа",
-            Unit::Milliseconds.format(latency.get(name).map(|v| v * 1000.0)),
+            Unit::Milliseconds.format(r.diagnostics.disk_latency_ms),
         );
         if let Some(disk) = disk {
             disk.describe(&mut r);

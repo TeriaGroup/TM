@@ -3110,11 +3110,11 @@ dependencies = [
 
 [[package]]
 name = "tm-core"
-version = "0.21.0"
+version = "0.22.0"
 
 [[package]]
 name = "tm-fluent"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "egui",
  "windows 0.62.2",
@@ -3123,7 +3123,7 @@ dependencies = [
 
 [[package]]
 name = "tm-menu-guard"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "tempfile",
  "windows 0.62.2",
@@ -3132,7 +3132,7 @@ dependencies = [
 
 [[package]]
 name = "tm-ui"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "eframe",
  "egui_extras",
@@ -3152,7 +3152,7 @@ dependencies = [
 
 [[package]]
 name = "tm-windows"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "adlx",
  "ash",

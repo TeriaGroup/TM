@@ -1,6 +1,8 @@
+mod scenarios;
 #[cfg(test)]
 mod tests;
 mod trial;
+pub(super) use scenarios::Test;
 
 use self::trial::{Finish, MIB, SIZES, Settings, Trial, number, title};
 use eframe::egui::{self, Ui};
@@ -16,6 +18,7 @@ use std::{
 use tm_windows::performance::{
     Resource, Unit,
     benchmark::{self, Failure, Mode, Operation, Placement, Update},
+    format_cache_capacity,
 };
 
 enum Message {
@@ -35,6 +38,7 @@ impl Drop for Run {
 }
 #[derive(Default)]
 pub(super) struct Bench {
+    scenarios: scenarios::Scenarios,
     run: Option<Run>,
     settings: Settings,
     current: Option<Trial>,
@@ -43,10 +47,21 @@ pub(super) struct Bench {
     available: Option<(Instant, Option<u64>)>,
 }
 impl Bench {
+    pub(super) fn select(&mut self, test: Test) {
+        if self.ongoing().is_none() {
+            self.scenarios.test = test;
+        }
+    }
     pub fn has_report(&self) -> bool {
+        if self.scenarios.test != Test::Standard {
+            return self.scenarios.has_report();
+        }
         self.current.is_some()
     }
     pub(super) fn ongoing(&self) -> Option<&str> {
+        if let Some(phase) = self.scenarios.ongoing() {
+            return Some(phase);
+        }
         let r = self.run.as_ref()?;
         Some(if r.stop.load(Ordering::Relaxed) {
             "Остановка…"
@@ -60,13 +75,16 @@ impl Bench {
             .find(|p| self.current.as_ref().is_some_and(|t| t.comparable(p)))
     }
     pub fn report(&self) -> String {
+        if self.scenarios.test != Test::Standard {
+            return self.scenarios.report();
+        }
         self.current
             .as_ref()
             .map(|t| t.report(self.reference()))
             .unwrap_or_default()
     }
     fn start(&mut self, ctx: egui::Context) {
-        if self.run.is_some() {
+        if self.run.is_some() || self.scenarios.ongoing().is_some() {
             return;
         }
         let settings = self.settings;
@@ -117,6 +135,7 @@ impl Bench {
         self.run = None;
     }
     pub(super) fn poll(&mut self) {
+        self.scenarios.poll();
         let (Some(run), Some(t)) = (&self.run, &mut self.current) else {
             return;
         };
@@ -124,7 +143,7 @@ impl Bench {
             match run.rx.try_recv() {
                 Ok(Message::Placed(p)) => {
                     t.cpu = p.cpu;
-                    t.largest_cache = p.largest_cache;
+                    t.caches = p.caches;
                 }
                 Ok(Message::Step(Update::Reading {
                     level,
@@ -156,6 +175,17 @@ impl Bench {
     }
     pub fn show(&mut self, ui: &mut Ui, memory: &Resource, frozen: bool) {
         self.poll();
+        ui.add_enabled_ui(self.ongoing().is_none(), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for kind in [Test::Standard, Test::Scaling, Test::Hash] {
+                    tm_fluent::tab(ui, &mut self.scenarios.test, kind, kind.title());
+                }
+            })
+        });
+        if self.scenarios.test != Test::Standard {
+            self.scenarios.show(ui, &mut self.settings.mib);
+            return;
+        }
         ui.heading("Скорость памяти и кэша");
         if let Some((_, rate)) = memory.details.iter().find(|(k, _)| k == "Скорость") {
             ui.label(format!("Настройка модулей: {rate} (SMBIOS). Тест измеряет чтение, запись и копирование в ГиБ/с, задержку — в нс."));
@@ -174,7 +204,10 @@ impl Bench {
             self.available = Some((Instant::now(), benchmark::available_bytes()));
         }
         let available = self.available.and_then(|(_, v)| v);
-        let placement_cache = self.current.as_ref().and_then(|t| t.largest_cache);
+        let placement_cache = self
+            .current
+            .as_ref()
+            .and_then(|t| t.caches.into_iter().flatten().max());
         ui.add_enabled_ui(idle, |ui| {
             let available_threads = benchmark::parallelism();
             ui.horizontal_wrapped(|ui| {
@@ -221,7 +254,7 @@ impl Bench {
             && self.settings.mib * MIB <= cache
         {
             let context = if placement_cache.is_some() {
-                "выбранного логического ЦП"
+                "опорного ЦП последнего замера"
             } else {
                 "по данным топологии Windows"
             };
@@ -373,12 +406,7 @@ impl Bench {
                 ui.strong(format!("{} пот. · №{}", multi.settings.threads, multi.id));
                 ui.end_row();
                 for op in Operation::ALL {
-                    let unit = if op == Operation::Latency {
-                        "нс"
-                    } else {
-                        "ГиБ/с"
-                    };
-                    ui.label(format!("{}, {unit}", op.label()));
+                    ui.label(format!("{}, {}", op.label(), unit(op)));
                     ui.monospace(a.value(op));
                     ui.monospace(b.value(op));
                     ui.end_row();
@@ -390,44 +418,69 @@ fn results(ui: &mut Ui, t: &Trial, previous: Option<&Trial>) {
     if t.rows.is_empty() {
         return;
     }
-    let wide = ui.available_width() >= 550.;
+    let multi = t.settings.threads > 1;
+    let wide = ui.available_width() >= if multi { 770. } else { 670. };
+    ui.weak("В обзоре ЦП указан суммарный кэш. Для строк L1D, L2 и L3 тест берёт ¾ одного кэша опорного ЦП. L1D — только кэш данных.");
+    if multi {
+        ui.weak("Потоки делят буфер. Даже в строке L2 часть одного потока может поместиться в L1. Скорость указана для всех потоков вместе.");
+    }
     if wide {
         egui::Grid::new(("bench-results", t.id))
             .striped(true)
+            .min_col_width(
+                (ui.available_width() / if multi { 8. } else { 7. } - 14.).clamp(48., 140.),
+            )
+            .spacing([12., 5.])
             .show(ui, |ui| {
-                for label in ["Набор", "Чтение", "Запись", "Копирование", "Задержка"]
-                {
-                    ui.strong(label);
+                ui.strong("Набор");
+                ui.strong("Кэш ЦП");
+                ui.strong("Буфер теста");
+                if multi {
+                    ui.strong("≈ на поток");
+                }
+                for op in Operation::ALL {
+                    ui.strong(format!("{}\n{}", op.label(), unit(op)));
                 }
                 ui.end_row();
                 for row in &t.rows {
-                    ui.label(format!(
-                        "{} · {}",
-                        row.level,
-                        crate::management::format_bytes(row.bytes as f64)
-                    ));
+                    ui.strong(row.level);
+                    ui.label(
+                        t.cache_capacity(row)
+                            .map_or_else(|| "—".into(), |v| format_cache_capacity(v as u64)),
+                    );
+                    ui.label(Unit::Bytes.format(Some(row.bytes as f64)));
+                    if multi {
+                        ui.label(
+                            Unit::Bytes.format(Some(row.bytes as f64 / t.settings.threads as f64)),
+                        );
+                    }
                     for op in Operation::ALL {
                         ui.monospace(row.value(op));
                     }
                     ui.end_row();
                 }
             });
-        ui.weak("Чтение, запись, копирование — ГиБ/с; задержка — нс.");
     } else {
         for row in &t.rows {
-            ui.strong(format!(
-                "{} · {}",
-                row.level,
-                crate::management::format_bytes(row.bytes as f64)
-            ));
+            ui.horizontal_wrapped(|ui| {
+                ui.strong(row.level);
+                if let Some(bytes) = t.cache_capacity(row) {
+                    ui.label(format!("Кэш ЦП: {}", format_cache_capacity(bytes as u64)));
+                }
+                ui.label(format!(
+                    "Буфер теста: {}",
+                    Unit::Bytes.format(Some(row.bytes as f64))
+                ));
+                if multi {
+                    ui.label(format!(
+                        "≈ {} на поток",
+                        Unit::Bytes.format(Some(row.bytes as f64 / t.settings.threads as f64))
+                    ));
+                }
+            });
             ui.horizontal_wrapped(|ui| {
                 for op in Operation::ALL {
-                    let unit = if op == Operation::Latency {
-                        "нс"
-                    } else {
-                        "ГиБ/с"
-                    };
-                    ui.label(format!("{}: {} {unit}", op.label(), row.value(op)));
+                    ui.label(format!("{}: {} {}", op.label(), row.value(op), unit(op)));
                 }
             });
         }
@@ -442,5 +495,12 @@ fn results(ui: &mut Ui, t: &Trial, previous: Option<&Trial>) {
             }
         });
         ui.weak("Для задержки снижение означает улучшение.");
+    }
+}
+fn unit(op: Operation) -> &'static str {
+    if op == Operation::Latency {
+        "нс"
+    } else {
+        "ГиБ/с"
     }
 }

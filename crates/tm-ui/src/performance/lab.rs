@@ -11,6 +11,7 @@ pub(super) enum Tab {
     Overview,
     Sensors,
     Profile,
+    GraphicsTest,
 }
 #[derive(Default)]
 pub(super) struct Views {
@@ -71,6 +72,9 @@ impl Views {
                 tm_fluent::tab(ui, value, Tab::Profile, "Характеристики");
             }
             tm_fluent::tab(ui, value, Tab::Sensors, tab);
+            if kind == Kind::Gpu {
+                tm_fluent::tab(ui, value, Tab::GraphicsTest, "3D-тест");
+            }
         });
         ui.separator();
         *value

@@ -29,8 +29,6 @@ pub(crate) struct Updates {
     worker: Option<Receiver<Event>>,
     status: String,
     ready: Option<Pending>,
-    token: String,
-    token_status: String,
     launched: bool,
     skip_exit: bool,
 }
@@ -41,8 +39,6 @@ impl Default for Updates {
             worker: None,
             status: "Проверка ещё не выполнялась в этом сеансе.".into(),
             ready: None,
-            token: String::new(),
-            token_status: String::new(),
             launched: false,
             skip_exit: false,
         }
@@ -102,7 +98,7 @@ impl Updates {
             Err(e) => self.status = format!("Не удалось начать проверку: {e}"),
         }
     }
-    pub fn poll(&mut self, ctx: &Context, settings: &mut Settings) -> Option<String> {
+    pub fn poll(&mut self, ctx: &Context, settings: &mut Settings) -> Option<semver::Version> {
         let time = now();
         if self.installed.is_some()
             && settings.auto_update
@@ -141,14 +137,10 @@ impl Updates {
                         "Доступна версия {v}. Для переносной копии скачайте установщик со страницы релизов."
                     ),
                     Ok(Found::Ready(pending)) => {
-                        let msg = format!("TM {} скачан и проверен.", pending.version);
+                        let version = pending.version.clone();
+                        self.status = format!("TM {version} скачан и проверен.");
                         self.ready = Some(pending);
-                        self.status = msg.clone();
-                        return Some(if settings.auto_update {
-                            format!("{msg} Обновление установится при закрытии TM.")
-                        } else {
-                            format!("{msg} Установка доступна в параметрах.")
-                        });
+                        return Some(version);
                     }
                 };
                 ctx.request_repaint();
@@ -177,11 +169,11 @@ impl Updates {
             }
         }
     }
+    pub fn installs_on_close(&self, auto: bool) -> bool {
+        auto && !self.launched && !self.skip_exit && self.ready.is_some()
+    }
     pub fn on_close(&mut self, ctx: &Context, auto: bool) {
-        if auto
-            && !self.launched
-            && !self.skip_exit
-            && self.ready.is_some()
+        if self.installs_on_close(auto)
             && ctx.input(|i| i.viewport().close_requested())
             && !self.apply()
         {
@@ -190,9 +182,6 @@ impl Updates {
     }
     pub fn controls(&mut self, ui: &mut Ui, settings: &mut Settings) {
         ui.label(format!("Текущая версия: {}", github::VERSION));
-        if github::bundled_token().is_some() {
-            ui.label("Доступ к обновлениям встроен. Личный токен GitHub не требуется.");
-        }
         if self.installed.is_some() {
             tm_fluent::switch_row(
                 ui,
@@ -222,62 +211,6 @@ impl Updates {
             }
             ui.hyperlink_to("Релизы GitHub", "https://github.com/TeriaGroup/TM/releases");
         });
-        ui.collapsing("Доступ к обновлениям GitHub", |ui| {
-            self.access_controls(ui)
-        });
-    }
-    fn access_controls(&mut self, ui: &mut Ui) {
-        if github::bundled_token().is_some() {
-            ui.label("При необходимости можно указать свой токен для TeriaGroup/TM с правом Contents: read. Если удалить его, TM продолжит использовать встроенный доступ.");
-        } else {
-            ui.label("В этой сборке нет встроенного доступа. Для приватного TeriaGroup/TM нужен токен с правом Contents: read.");
-        }
-        ui.label("Личный токен хранится в диспетчере учётных данных Windows.");
-        ui.hyperlink_to("Создать токен на GitHub", "https://github.com/settings/personal-access-tokens/new?name=TM%20Updates&target_name=TeriaGroup&contents=read");
-        let label = ui.label("Токен GitHub");
-        ui.add(
-            egui::TextEdit::singleline(&mut self.token)
-                .password(true)
-                .char_limit(2560),
-        )
-        .labelled_by(label.id);
-        ui.add_enabled_ui(self.worker.is_none(), |ui| {
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .add_enabled(
-                        !self.token.trim().is_empty(),
-                        egui::Button::new("Сохранить токен"),
-                    )
-                    .clicked()
-                {
-                    match credentials::save(&self.token) {
-                        Ok(()) => {
-                            self.token.clear();
-                            self.token_status = "Токен сохранён.".into();
-                            if self.ready.is_none() {
-                                self.check(ui.ctx());
-                            }
-                        }
-                        Err(e) => self.token_status = format!("Не удалось сохранить токен: {e}"),
-                    }
-                }
-                if ui.button("Удалить токен").clicked() {
-                    self.token_status = match credentials::forget() {
-                        Ok(()) => {
-                            self.token.clear();
-                            if self.ready.is_none() {
-                                self.check(ui.ctx());
-                            }
-                            "Личный токен удалён.".into()
-                        }
-                        Err(e) => format!("Не удалось удалить токен: {e}"),
-                    };
-                }
-            });
-        });
-        if !self.token_status.is_empty() {
-            ui.label(&self.token_status);
-        }
     }
 }
 

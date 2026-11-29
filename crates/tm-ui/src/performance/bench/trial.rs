@@ -56,7 +56,7 @@ pub(super) struct Trial {
     pub settings: Settings,
     pub id: u64,
     pub cpu: Option<WorkerCpu>,
-    pub largest_cache: Option<usize>,
+    pub caches: [Option<usize>; 3],
     pub rows: Vec<Row>,
     pub end: Option<(Finish, Duration)>,
     pub phase: String,
@@ -82,7 +82,7 @@ impl Trial {
             settings,
             id,
             cpu: None,
-            largest_cache: None,
+            caches: [None; 3],
             rows: Vec::new(),
             end: None,
             phase: "Запуск рабочего потока".into(),
@@ -106,6 +106,14 @@ impl Trial {
     }
     pub fn completed(&self) -> bool {
         matches!(self.end, Some((Finish::Complete, _)))
+    }
+    pub fn cache_capacity(&self, row: &Row) -> Option<usize> {
+        match row.level {
+            "L1D" => self.caches[0],
+            "L2" => self.caches[1],
+            "L3" => self.caches[2],
+            _ => None,
+        }
     }
     pub fn buffer(&self) -> Option<&Row> {
         self.rows
@@ -151,7 +159,7 @@ impl Trial {
     pub fn comparable(&self, other: &Self) -> bool {
         (self.cpu.is_some() || self.settings.threads > 1)
             && self.cpu == other.cpu
-            && self.largest_cache == other.largest_cache
+            && self.caches == other.caches
             && self.settings == other.settings
             && other.completed()
             && self
@@ -176,19 +184,19 @@ impl Trial {
             self.configuration(),
             self.status(),
         ];
-        if let Some(cache) = self.largest_cache {
-            lines.push(format!(
-                "Наибольший известный кэш выбранного ЦП: {cache} байт"
-            ));
+        if self.settings.threads > 1 {
+            lines.push("Буфер разделён между потоками. Скорость суммарная; попадание в указанный уровень кэша не проверяется.".into());
         }
         lines.push(
-            "Набор\tРазмер, байт\tЧтение, ГиБ/с\tЗапись, ГиБ/с\tКопирование, ГиБ/с\tЗадержка, нс"
+            "Набор\tКэш опорного ЦП, байт\tБуфер теста, байт\tЧтение, ГиБ/с\tЗапись, ГиБ/с\tКопирование, ГиБ/с\tЗадержка, нс"
                 .into(),
         );
         for row in &self.rows {
             lines.push(format!(
-                "{}\t{}\t{}",
+                "{}\t{}\t{}\t{}",
                 row.level,
+                self.cache_capacity(row)
+                    .map_or_else(|| "—".into(), |n| n.to_string()),
                 row.bytes,
                 Operation::ALL.map(|op| row.value(op)).join("\t")
             ));

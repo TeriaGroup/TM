@@ -17,7 +17,7 @@ const MAX_METADATA: u64 = 2 << 20;
 const MAX_INSTALLER: u64 = 128 << 20;
 pub(super) const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-pub(super) fn bundled_token() -> Option<&'static str> {
+fn bundled_token() -> Option<&'static str> {
     option_env!("TM_RELEASES_READ_TOKEN").filter(|value| !value.is_empty())
 }
 
@@ -225,8 +225,12 @@ impl Github {
 }
 fn status_error(status: StatusCode) -> String {
     match status {
-        StatusCode::UNAUTHORIZED | StatusCode::NOT_FOUND => "GitHub не разрешил доступ к TeriaGroup/TM. Проверьте доступ к обновлениям в параметрах TM.".into(),
-        StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS => format!("GitHub ограничил доступ (HTTP {status}). Проверьте права токена или повторите позже."),
+        StatusCode::UNAUTHORIZED | StatusCode::NOT_FOUND => {
+            format!("Не удалось получить доступ к релизам TeriaGroup/TM (HTTP {status}).")
+        }
+        StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS => {
+            format!("GitHub ограничил доступ (HTTP {status}). Повторите попытку позже.")
+        }
         _ => format!("GitHub вернул HTTP {status}. Повторите попытку позже."),
     }
 }

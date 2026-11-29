@@ -38,6 +38,7 @@ pub struct AtaAttribute {
 }
 #[derive(Clone, Debug, Default)]
 pub struct Diagnostics {
+    pub disk_latency_ms: Option<f64>,
     pub profile: Arc<Vec<Fact>>,
     pub(super) pci: Option<[u32; 3]>,
     pub(super) pnp: Option<String>,

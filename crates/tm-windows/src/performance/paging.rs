@@ -71,9 +71,29 @@ pub struct Paging {
     pub gpus: Vec<GpuMemory>,
     pub io: IoStatus,
     pub service_io: bool,
+    /// Duration measured by the ETW collector, not the UI refresh period.
+    pub io_interval: Option<std::time::Duration>,
+    pub publication_ms: Option<u64>,
     pub processes: Vec<ProcessMemory>,
 }
 impl Paging {
+    /// Traffic not attributed to a validated issuing process. System is an issuer, too.
+    pub fn unattributed(&self, total: FileRate) -> Option<FileRate> {
+        let mut rest = total;
+        for r in self.processes.iter().filter_map(|p| p.page_io) {
+            rest.read -= r.read;
+            rest.write -= r.write;
+            rest.read_ops -= r.read_ops;
+            rest.write_ops -= r.write_ops;
+        }
+        rest = FileRate {
+            read: rest.read.max(0.),
+            write: rest.write.max(0.),
+            read_ops: rest.read_ops.max(0.),
+            write_ops: rest.write_ops.max(0.),
+        };
+        (rest.read > 0.5 || rest.write > 0.5).then_some(rest)
+    }
     pub fn totals(&self) -> Option<(u64, u64)> {
         self.files
             .as_ref()?

@@ -6,7 +6,7 @@ use std::{
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tm_windows::{
     details::{Collector, Record},
@@ -19,17 +19,26 @@ pub struct Sample {
     pub clock: windows_sys::Win32::Foundation::SYSTEMTIME,
 }
 enum Command {
+    Archive(Instant),
     Refresh,
     Interval(Option<Duration>),
     Hwinfo(bool),
     Hotspot(Sender<Report>),
+    Hardware(Sender<Snapshot>),
     Stop,
+}
+#[derive(Clone)]
+pub(crate) struct EpisodeWake(Sender<Command>);
+impl EpisodeWake {
+    pub(crate) fn arm(&self, mark: Instant) {
+        let _ = self.0.send(Command::Archive(mark));
+    }
 }
 pub struct Worker {
     mailbox: Arc<Mutex<Option<Sample>>>,
     commands: Sender<Command>,
     thread: Option<JoinHandle<()>>,
-    paging: Arc<std::sync::atomic::AtomicBool>,
+    pub recorder: crate::performance::diagnosis::Shared,
 }
 impl Worker {
     pub fn new(
@@ -41,15 +50,22 @@ impl Worker {
         let (tx, rx) = mpsc::channel();
         let mailbox = Arc::new(Mutex::new(None));
         let out = mailbox.clone();
-        let paging = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let interest = paging.clone();
+        let recorder = crate::performance::diagnosis::Shared::default();
+        {
+            let mut data = recorder.lock().unwrap();
+            data.wake = Some(EpisodeWake(tx.clone()));
+            data.directory = crate::settings::Settings::path()
+                .ok()
+                .map(|path| path.with_file_name("Episodes"));
+        }
+        let feed = recorder.clone();
         let thread = thread::Builder::new()
             .name("system-monitor".into())
-            .spawn(move || run(rx, out, ctx, interval, hwinfo, history, interest))?;
+            .spawn(move || run(rx, out, ctx, interval, hwinfo, history, feed))?;
         Ok(Self {
             mailbox,
             commands: tx,
-            paging,
+            recorder,
             thread: Some(thread),
         })
     }
@@ -62,12 +78,13 @@ impl Worker {
     pub fn refresh(&self) -> bool {
         self.commands.send(Command::Refresh).is_ok()
     }
-    pub fn inspect_paging(&self, enabled: bool) {
-        self.paging
-            .store(enabled, std::sync::atomic::Ordering::Relaxed);
-    }
     pub fn hwinfo_fallback(&self, enabled: bool) {
         let _ = self.commands.send(Command::Hwinfo(enabled));
+    }
+    pub fn hardware_sample(&self) -> Option<Receiver<Snapshot>> {
+        let (tx, rx) = mpsc::channel();
+        self.commands.send(Command::Hardware(tx)).ok()?;
+        Some(rx)
     }
     pub fn check_hotspot(&self) -> Option<Receiver<Report>> {
         let (tx, rx) = mpsc::channel();
@@ -90,21 +107,23 @@ fn run(
     mut delay: Option<Duration>,
     hwinfo: bool,
     mut history: impl FnMut(&[Record]),
-    paging: Arc<std::sync::atomic::AtomicBool>,
+    recorder: crate::performance::diagnosis::Shared,
 ) {
     let _com = Com::new();
     let mut collector = Collector::default();
+    collector.inspect_paging(true);
     let mut monitor = Monitor::new();
     monitor.set_hwinfo_fallback(hwinfo);
-    loop {
+    let mut pending: Option<Instant> = None;
+    'monitor: loop {
         let cycle = std::time::Instant::now();
         let mut clock = Default::default();
         unsafe {
             windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut clock);
         }
         let mut hardware = monitor.sample();
-        collector.inspect_paging(paging.load(std::sync::atomic::Ordering::Relaxed));
         let processes = collector.sample_with_paging(&mut hardware);
+        recorder.lock().unwrap().ingest(&hardware);
         if let Ok(rows) = &processes {
             history(rows);
         }
@@ -115,25 +134,46 @@ fn run(
         });
         ctx.request_repaint();
         loop {
-            let cmd = match delay {
-                Some(d) => match rx.recv_timeout(d.saturating_sub(cycle.elapsed())) {
+            let deadline = pending.map(|at| at + crate::performance::diagnosis::WING);
+            if let Some(mark) = pending
+                && deadline.is_some_and(|end| Instant::now() >= end)
+            {
+                crate::performance::diagnosis::save_episode(&recorder, mark);
+                pending = None;
+                ctx.request_repaint();
+                continue;
+            }
+            let next_sample = delay.map(|d| cycle + d);
+            let next = next_sample.into_iter().chain(deadline).min();
+            let cmd = match next {
+                Some(end) => match rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
                     Ok(c) => c,
+                    Err(RecvTimeoutError::Timeout) if Some(end) == deadline => continue,
                     Err(RecvTimeoutError::Timeout) => break,
-                    Err(RecvTimeoutError::Disconnected) => return,
+                    Err(RecvTimeoutError::Disconnected) => break 'monitor,
                 },
                 None => match rx.recv() {
                     Ok(c) => c,
-                    Err(_) => return,
+                    Err(_) => break 'monitor,
                 },
             };
             match cmd {
-                Command::Stop => return,
+                Command::Stop => break 'monitor,
+                Command::Archive(at) => {
+                    if let Some(previous) = pending.replace(at) {
+                        crate::performance::diagnosis::save_episode(&recorder, previous);
+                    }
+                }
                 Command::Refresh => break,
                 Command::Hwinfo(enabled) => {
                     monitor.set_hwinfo_fallback(enabled);
                 }
                 Command::Hotspot(reply) => {
                     let _ = reply.send(monitor.check_hotspot());
+                    ctx.request_repaint();
+                }
+                Command::Hardware(reply) => {
+                    let _ = reply.send(monitor.sample());
                     ctx.request_repaint();
                 }
                 Command::Interval(new) => {
@@ -144,6 +184,9 @@ fn run(
                 }
             }
         }
+    }
+    if let Some(mark) = pending {
+        crate::performance::diagnosis::save_episode(&recorder, mark);
     }
 }
 struct Com(bool);
@@ -180,5 +223,12 @@ mod tests {
         let next = request();
         assert!(next.checked_ms >= first.checked_ms);
         assert!(worker.take().is_none()); // Neither manual request advanced periodic monitoring.
+        let hardware = worker
+            .hardware_sample()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(30))
+            .unwrap();
+        assert!(!hardware.resources.is_empty());
+        assert!(worker.take().is_none()); // A paused soak samples only its own telemetry.
     }
 }

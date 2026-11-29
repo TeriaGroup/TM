@@ -13,10 +13,11 @@ pub(super) enum Tab {
     Paging,
     Modules,
     Test,
+    Diagnosis,
 }
 impl Tab {
     pub fn visible(self, graphs_only: bool) -> Self {
-        if graphs_only && matches!(self, Self::Modules | Self::Test) {
+        if graphs_only && matches!(self, Self::Modules | Self::Test | Self::Diagnosis) {
             Self::Overview
         } else {
             self
@@ -90,8 +91,9 @@ impl View {
             for (value, name) in [
                 (Tab::Overview, "Обзор"),
                 (Tab::Paging, "Файл подкачки"),
+                (Tab::Diagnosis, "Диагностика"),
                 (Tab::Modules, "Модули"),
-                (Tab::Test, "Тест памяти и кэша"),
+                (Tab::Test, "Тесты производительности"),
             ] {
                 tm_fluent::tab(ui, &mut self.tab, value, name);
             }
@@ -136,6 +138,9 @@ impl View {
             ui.horizontal_wrapped(|ui| {
                 tm_fluent::tab(ui, &mut self.process_view, false, "Сводка по файлам");
                 tm_fluent::tab(ui, &mut self.process_view, true, "По процессам");
+                if ui.button("Разобрать всплеск").clicked() {
+                    self.tab = Tab::Diagnosis;
+                }
             });
             if self.process_view {
                 self.processes.show(ui, p);

@@ -1,7 +1,7 @@
 use super::*;
 use egui::{CentralPanel, Context, Pos2, RawInput, Shape};
 use std::time::Duration;
-fn resource(key: &str, kind: Kind) -> Resource {
+pub(super) fn resource(key: &str, kind: Kind) -> Resource {
     Resource {
         key: key.into(),
         kind,
@@ -247,7 +247,7 @@ fn sensor_unit_filter_limits_the_graph_and_rows_without_hiding_the_device() {
     assert!(text.contains(&"V.sample") && text.contains(&"1,058 В") && !text.contains(&"T.sample"));
     assert_eq!(p.selected, "test-gpu");
 }
-fn sample(at: Instant, rs: Vec<Resource>) -> Snapshot {
+pub(super) fn sample(at: Instant, rs: Vec<Resource>) -> Snapshot {
     Snapshot {
         at,
         resources: rs,
@@ -401,6 +401,83 @@ fn labels(out: &egui::FullOutput) -> Vec<&str> {
             }
         })
         .collect()
+}
+#[test]
+fn memory_overview_fits_desktop_and_can_still_scroll_in_a_short_window() {
+    let ctx = Context::default();
+    let mut ram = resource("ram", Kind::Memory);
+    ram.series[0].label = "Использование памяти".into();
+    ram.composition = vec![("Используется", 31.), ("Доступно", 30.)];
+    ram.details = [
+        "Доступно",
+        "Кэшировано",
+        "Выделено",
+        "Системный кэш",
+        "Выгружаемый пул",
+        "Невыгружаемый пул",
+        "Установлено",
+        "Зарезервировано аппаратно",
+        "Скорость",
+        "Использовано гнёзд",
+        "Форм-фактор",
+    ]
+    .into_iter()
+    .map(|k| (k.into(), "Значение".into()))
+    .collect();
+    let mut p = Performance::default();
+    p.ingest(sample(Instant::now(), vec![ram]));
+    let mut time = 0.;
+    let mut draw = |width, height, events| {
+        time += 0.2;
+        ctx.run(
+            RawInput {
+                time: Some(time),
+                events,
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(width, height))),
+                ..Default::default()
+            },
+            |ctx| {
+                CentralPanel::default().show(ctx, |ui| p.show(ui));
+            },
+        )
+    };
+    let y = |out: &egui::FullOutput| {
+        out.shapes.iter().find_map(|s| match &s.shape {
+            Shape::Text(t) if t.galley.job.text == "Форм-фактор" => Some(t.pos.y),
+            _ => None,
+        })
+    };
+    let wheel = |x, y| {
+        vec![
+            egui::Event::PointerMoved(egui::pos2(x, y)),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0., -600.),
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]
+    };
+    for _ in 0..5 {
+        draw(1440., 900., vec![]);
+    }
+    let before = y(&draw(1440., 900., vec![]));
+    draw(1440., 900., wheel(1000., 500.));
+    let after = y(&draw(1440., 900., vec![]));
+    assert!(
+        before.is_some() && before == after,
+        "desktop last row moved: {before:?} -> {after:?}"
+    );
+    for _ in 0..5 {
+        draw(640., 330., vec![]);
+    }
+    assert!(y(&draw(640., 330., vec![])).is_none());
+    for _ in 0..5 {
+        draw(640., 330., wheel(460., 240.));
+    }
+    assert!(
+        y(&draw(640., 330., vec![])).is_some(),
+        "last row unreachable"
+    );
 }
 #[test]
 fn signed_temperature_samples_do_not_collapse_at_the_zero_baseline() {

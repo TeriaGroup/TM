@@ -1,6 +1,7 @@
 mod battery;
 pub mod benchmark;
 mod devices;
+pub mod scene_bench;
 pub(crate) use devices::render_adapters;
 pub mod diagnostics;
 mod driver;
@@ -123,6 +124,19 @@ impl Unit {
             }
         }
     }
+}
+
+/// Hardware capacities are exact. Use a smaller binary unit when two decimal
+/// places would round the capacity (quarter units can be represented exactly).
+pub fn format_cache_capacity(bytes: u64) -> String {
+    for (unit, symbol) in [(1 << 30, "ГиБ"), (1 << 20, "МиБ"), (1 << 10, "КиБ")] {
+        if bytes >= unit && bytes.is_multiple_of(unit / 4) {
+            let quarters = bytes / (unit / 4);
+            let fraction = ["", ",25", ",5", ",75"][(quarters % 4) as usize];
+            return format!("{}{fraction} {symbol}", bytes / unit);
+        }
+    }
+    format!("{bytes} Б")
 }
 
 #[derive(Clone, Debug)]
@@ -420,8 +434,8 @@ impl Monitor {
         for (i, bytes) in self.hw.caches.iter().enumerate() {
             if *bytes > 0 {
                 processor.add(
-                    &format!("Кэш L{}", i + 1),
-                    Unit::Bytes.format(Some(*bytes as f64)),
+                    &format!("Кэш L{} · всего", i + 1),
+                    format_cache_capacity(*bytes),
                 );
             }
         }

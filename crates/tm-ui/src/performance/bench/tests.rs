@@ -3,6 +3,79 @@ use egui::accesskit::{Action, ActionRequest, Role};
 use tm_windows::performance::Kind;
 
 #[test]
+fn cache_results_distinguish_capacity_working_set_and_thread_share() {
+    let mut t = Trial::new(
+        Settings {
+            threads: 32,
+            ..Default::default()
+        },
+        7,
+    );
+    t.caches = [Some(48 << 10), Some(MIB), Some(96 * MIB)];
+    for (level, bytes) in [
+        ("Буфер", 256 * MIB),
+        ("L1D", 36 << 10),
+        ("L2", 768 << 10),
+        ("L3", 72 * MIB),
+    ] {
+        t.reading(level, bytes, Operation::Read, 65.);
+    }
+    let report = t.report(None);
+    for row in [
+        "Буфер\t—\t268435456",
+        "L1D\t49152\t36864",
+        "L2\t1048576\t786432",
+        "L3\t100663296\t75497472",
+    ] {
+        assert!(report.contains(row), "{row}");
+    }
+    for width in [950., 460.] {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let draw = || {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 720.),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| results(ui, &t, None));
+                },
+            )
+        };
+        draw();
+        let labels = draw()
+            .platform_output
+            .accesskit_update
+            .unwrap()
+            .nodes
+            .into_iter()
+            .filter_map(|(_, n)| n.value().or(n.label()).map(str::to_string))
+            .collect::<Vec<_>>()
+            .join("\n");
+        for text in [
+            "48 КиБ",
+            "36,0 КиБ",
+            "1 МиБ",
+            "768,0 КиБ",
+            "24,0 КиБ",
+            "96 МиБ",
+            "72,0 МиБ",
+            "на поток",
+            "ГиБ/с",
+            "нс",
+        ] {
+            assert!(labels.contains(text), "{width}: {text}");
+        }
+    }
+    t.caches[2] = None;
+    assert!(t.report(None).contains("L3\t—\t75497472"));
+}
+
+#[test]
 fn comparison_shows_both_completed_modes_for_the_same_total_buffer() {
     let ctx = egui::Context::default();
     ctx.enable_accesskit();

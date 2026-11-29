@@ -1,7 +1,7 @@
 use super::Hardware;
 use crate::performance::{
-    Unit,
     diagnostics::{Fact, fact},
+    format_cache_capacity,
 };
 use std::collections::BTreeMap;
 use windows_sys::Win32::System::SystemInformation::{CacheData, CacheInstruction, CacheUnified};
@@ -101,7 +101,7 @@ pub(super) fn profile(hw: &Hardware, caches: BTreeMap<(usize, i32, u32, u16), us
         } else {
             continue;
         };
-        let mut value = format!("{count} × {}", Unit::Bytes.format(Some(bytes.into())));
+        let mut value = format!("{count} × {}", format_cache_capacity(bytes.into()));
         if line != 0 {
             value.push_str(&format!(" · линия {line} Б"));
         }
@@ -134,6 +134,13 @@ pub(super) fn profile(hw: &Hardware, caches: BTreeMap<(usize, i32, u32, u16), us
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cache_capacities_remain_exact_in_binary_units() {
+        assert_eq!(format_cache_capacity(1280 << 10), "1,25 МиБ");
+        assert_eq!(format_cache_capacity(96 << 20), "96 МиБ");
+        assert_eq!(format_cache_capacity(1152 << 10), "1152 КиБ");
+        assert_eq!(format_cache_capacity(1025), "1025 Б");
+    }
     #[test]
     fn hybrid_profile_counts_physical_cores_without_guessing_vendor_core_names() {
         let mut hw = Hardware {

@@ -85,10 +85,6 @@ impl Desktop {
         if let Some(hwnd) = hwnd {
             instance::Instance::mark(hwnd);
         }
-        let tray = hwnd.and_then(|hwnd| tray::Tray::new(hwnd, ctx.clone()));
-        if let Some(tray) = &tray {
-            tray.hide_minimized(settings.hide_minimized);
-        }
 
         let mut management = management::Management::default();
         management.set_cadence(settings.interval());
@@ -101,6 +97,13 @@ impl Desktop {
             settings.hwinfo_fallback,
             management.history_feed(),
         )?;
+        performance.recorder = worker.recorder.clone();
+        let tray =
+            hwnd.and_then(|hwnd| tray::Tray::new(hwnd, ctx.clone(), worker.recorder.clone()));
+        if let Some(tray) = &tray {
+            tray.hide_minimized(settings.hide_minimized);
+        }
+        performance.episode_hotkey = tray.as_ref().is_some_and(|t| t.has_hotkey());
         Ok(Self {
             shell,
             saved: settings.clone(),
@@ -187,6 +190,12 @@ impl eframe::App for Desktop {
             self.shell.navigate(page);
         }
         self.settings.zoom_shortcuts(ctx);
+        self.shell.pressure = self
+            .performance
+            .recorder
+            .lock()
+            .unwrap()
+            .pressure(std::time::Instant::now());
         let zoom = ctx.zoom_factor();
         ctx.input(|i| {
             let viewport = i.viewport();
@@ -235,9 +244,11 @@ impl eframe::App for Desktop {
             );
         }
         self.snapshots.schedule_timeout(ctx);
-        if let Some(message) = self.updates.poll(ctx, &mut self.settings) {
-            self.shell.notice = Some(message);
+        if let Some(version) = self.updates.poll(ctx, &mut self.settings) {
+            self.shell.ready_update = Some(version);
         }
+        self.shell.install_update_on_close =
+            self.updates.installs_on_close(self.settings.auto_update);
         self.dialogs.confirm_efficiency = self.settings.confirm_efficiency;
         self.dialogs.minimize_on_switch = self.settings.minimize_on_switch;
         let mut elevate = false;
@@ -264,10 +275,8 @@ impl eframe::App for Desktop {
                 _ => self.management.show(page, ui, query, &self.records),
             },
         );
-        self.performance.poll_tools(ctx, &self.worker);
-        self.worker.inspect_paging(
-            self.shell.page == Page::Performance && self.performance.inspecting_paging(),
-        );
+        self.performance
+            .poll_tools(ctx, &self.worker, self.settings.interval().is_none());
         match snapshot_action {
             Some(snapshots::Intent::Capture) => {
                 self.snapshots.capture(ctx, || self.worker.refresh())

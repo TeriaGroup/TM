@@ -120,6 +120,9 @@ pub struct Shell {
     pub paused: bool,
     pub process_error: Option<String>,
     pub notice: Option<String>,
+    pub pressure: Option<&'static str>,
+    pub ready_update: Option<semver::Version>,
+    pub install_update_on_close: bool,
     navigation_open: Option<bool>,
     processes: TableState,
     details: TableState,
@@ -143,6 +146,9 @@ impl Default for Shell {
             paused: false,
             process_error: None,
             notice: None,
+            pressure: None,
+            ready_update: None,
+            install_update_on_close: false,
             navigation_open: None,
             processes: TableState::new(false),
             details: TableState::new(true),
@@ -169,6 +175,32 @@ fn icon_button(ui: &mut Ui, symbol: char, name: &str, size: Vec2) -> Response {
 
 fn consume(ctx: &Context, mods: Modifiers, key: Key) -> bool {
     ctx.input_mut(|i| i.consume_key(mods, key))
+}
+
+fn feedback_banner(
+    ctx: &Context,
+    tone: tm_fluent::Tone,
+    title: &str,
+    message: &str,
+    copy_label: &'static str,
+    dismiss_label: &str,
+) -> bool {
+    TopBottomPanel::bottom("system-feedback")
+        .show(ctx, |ui| {
+            tm_fluent::notice(ui, tone, title, "", |ui| {
+                ScrollArea::vertical()
+                    .max_height(52.)
+                    .show(ui, |ui| ui.add(Label::new(message).wrap().selectable(true)));
+                ui.horizontal_wrapped(|ui| {
+                    crate::appearance::copy_button(ui, copy_label, copy_label, || {
+                        message.to_owned()
+                    });
+                    ui.small_button(dismiss_label).clicked()
+                })
+                .inner
+            })
+        })
+        .inner
 }
 
 impl Shell {
@@ -301,32 +333,53 @@ impl Shell {
         // the two adjacent panels would leave the antialiased corner over the clear color.
         ctx.layer_painter(LayerId::background())
             .rect_filled(ctx.screen_rect(), 0, colors.chrome);
-        if let Some(message) = &self.notice {
-            let mut close = false;
-            TopBottomPanel::bottom("system-feedback").show(ctx, |ui| {
-                tm_fluent::notice(
-                    ui,
-                    tm_fluent::Tone::Error,
-                    "Сообщение диспетчера задач",
-                    "",
-                    |ui| {
-                        ScrollArea::vertical()
-                            .max_height(52.)
-                            .show(ui, |ui| ui.add(Label::new(message).wrap().selectable(true)));
-                        ui.horizontal_wrapped(|ui| {
-                            crate::appearance::copy_button(
-                                ui,
-                                "system-error-copy",
-                                "Копировать ошибку",
-                                || message.clone(),
-                            );
-                            close = ui.small_button("Закрыть").clicked();
-                        });
-                    },
-                );
-            });
-            if close {
+        if let Some(error) = &self.notice {
+            if feedback_banner(
+                ctx,
+                tm_fluent::Tone::Error,
+                "Сообщение диспетчера задач",
+                error,
+                "Копировать ошибку",
+                "Закрыть",
+            ) {
                 self.notice = None;
+            }
+        } else if let Some(reason) = self.pressure {
+            egui::TopBottomPanel::top("memory-pressure").show(ctx, |ui| {
+                if tm_fluent::notice(
+                    ui,
+                    tm_fluent::Tone::Warning,
+                    "Нехватка памяти",
+                    reason,
+                    |ui| ui.button("Показать причины").clicked(),
+                ) {
+                    actions.push(Action::Hardware("ram".into(), Destination::Diagnosis));
+                }
+            });
+        } else if let Some(version) = &self.ready_update {
+            let (tone, title, next) = if self.install_update_on_close {
+                (
+                    tm_fluent::Tone::Warning,
+                    "Обновление при выходе",
+                    "Установка начнётся, когда вы закроете TM.",
+                )
+            } else {
+                (
+                    tm_fluent::Tone::Info,
+                    "Обновление готово",
+                    "Начать установку можно в параметрах.",
+                )
+            };
+            let message = format!("TM {version} скачан и проверен. {next}");
+            if feedback_banner(
+                ctx,
+                tone,
+                title,
+                &message,
+                "Копировать сообщение",
+                "Понятно",
+            ) {
+                self.ready_update = None;
             }
         }
         self.show_header(ctx, &colors, &mut actions, records);
