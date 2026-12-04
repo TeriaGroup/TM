@@ -767,7 +767,15 @@ impl Performance {
                                          chart(ui, &r.series.iter().collect::<Vec<_>>(), height)
                                      }
                                      Kind::Battery => {
-                                         // Separate axes: percent, signed watts and volts.
+                                          if !self.summary {
+                                              ui.heading("Состояние и ёмкость батареи");
+                                              if r.key != "battery-system" {
+                                                  ui.weak("Прочерк означает, что драйвер не передал показание. Износ рассчитан по ёмкости при полной зарядке.");
+                                              }
+                                              device_properties(ui, r, &mut self.help, s);
+                                              ui.add_space(8.);
+                                          }
+                                          // Separate axes for battery metrics with different units.
                                          let plots = battery_plots(r, history, self.summary);
                                          let per_plot = (budget / plots.len().max(1) as f32 - 21.).max(68.);
                                          for m in plots {
@@ -923,7 +931,9 @@ impl Performance {
                                          disk_temperature::show(ui, r, &mut self.help, s);
                                          ui.add_space(8.);
                                      }
-                                      device_properties(ui, r, &mut self.help, s);
+                                      if r.kind != Kind::Battery {
+                                          device_properties(ui, r, &mut self.help, s);
+                                      }
                                      if r.kind==Kind::Disk && r.details.iter().any(|(k,v)|k=="Файл подкачки" && v=="Да"){
                                          let target=s.resources.iter().find(|r|r.kind==Kind::Memory);
                                          if ui.add_enabled(target.is_some()&&r.disk_index.is_some(),egui::Button::new("Разобрать подкачку")).on_disabled_hover_text("Не удалось сопоставить накопитель с данными о памяти.").clicked() && let Some(ram)=target{
@@ -1104,7 +1114,10 @@ fn device_properties(ui: &mut Ui, r: &Resource, help: &mut help::Help, s: &Snaps
                 }
             });
     };
-    if r.kind == Kind::Memory && ui.available_width() >= 740. && r.details.len() > 1 {
+    if matches!(r.kind, Kind::Memory | Kind::Battery)
+        && ui.available_width() >= 740.
+        && r.details.len() > 1
+    {
         let (left, right) = r.details.split_at(r.details.len().div_ceil(2));
         ui.columns(2, |cols| {
             block(&mut cols[0], 0, left);

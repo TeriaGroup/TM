@@ -4,35 +4,45 @@ use super::{Kind, Resource, Series, Unit, pnp, wide_text};
 use windows_sys::Win32::System::Power::*;
 
 pub(super) struct Inventory {
-    packs: Vec<Pack>,
+    slots: Vec<Slot>,
     system_battery: bool,
 }
-struct Pack {
+struct Slot {
     path: Vec<u16>,
-    tag: u32,
+    detected: Option<(u32, Option<Pack>)>,
+}
+struct Pack {
     info: BATTERY_INFORMATION,
     model: String,
     maker: Option<String>,
+    serial: Option<String>,
+    manufacture_date: Option<String>,
 }
 impl Inventory {
     pub fn read() -> Self {
         let mut paths = pnp::interfaces(&GUID_DEVICE_BATTERY, None);
         paths.sort_unstable();
         paths.dedup();
-        let packs = paths.into_iter().filter_map(Pack::read).collect();
+        let slots = paths
+            .into_iter()
+            .map(|path| Slot {
+                path,
+                detected: None,
+            })
+            .collect();
         let mut caps = SYSTEM_POWER_CAPABILITIES::default();
         let system_battery = unsafe { GetPwrCapabilities(&mut caps) }
             && caps.SystemBatteriesPresent
             && !caps.BatteriesAreShortTerm;
         Self {
-            packs,
+            slots,
             system_battery,
         }
     }
-    pub fn sample(&self, resources: &mut Vec<Resource>) {
+    pub fn sample(&mut self, resources: &mut Vec<Resource>) {
         let start = resources.len();
-        for (index, pack) in self.packs.iter().enumerate() {
-            if let Some(r) = pack.sample(index + 1) {
+        for slot in &mut self.slots {
+            if let Some(r) = slot.sample(resources.len() - start + 1) {
                 resources.push(r);
             }
         }
@@ -49,46 +59,77 @@ impl Inventory {
 fn laptop_battery(capabilities: u32) -> bool {
     capabilities & (BATTERY_SYSTEM_BATTERY | BATTERY_IS_SHORT_TERM) == BATTERY_SYSTEM_BATTERY
 }
-impl Pack {
-    fn read(path: Vec<u16>) -> Option<Self> {
-        let device = pnp::Device::open_read(&path)?;
-        let tag = driver::tag(&device)?;
-        let info = driver::information(&device, tag)?;
-        if !laptop_battery(info.Capabilities) {
+impl Slot {
+    fn identify(&mut self, tag: u32, read: impl FnOnce() -> Option<Option<Pack>>) -> Option<&Pack> {
+        if self
+            .detected
+            .as_ref()
+            .is_none_or(|(previous, _)| *previous != tag)
+        {
+            // A successful classification of a UPS/peripheral is cached too.
+            self.detected = read().map(|pack| (tag, pack));
+        }
+        self.detected.as_ref()?.1.as_ref()
+    }
+    fn sample(&mut self, number: usize) -> Option<Resource> {
+        let Some((tag, device)) = pnp::Device::open_read(&self.path)
+            .and_then(|device| Some((driver::tag(&device)?, device)))
+        else {
+            self.detected = None;
+            return None;
+        };
+        let key = pack_key(&self.path, tag);
+        let pack = self.identify(tag, || {
+            let info = driver::information(&device, tag)?;
+            Some(laptop_battery(info.Capabilities).then(|| Pack::read(&device, tag, info)))
+        })?;
+        let status = driver::status(&device, tag);
+        let seconds = status
+            .filter(|s| is_discharging(s.PowerState))
+            .and_then(|_| driver::remaining(&device, tag));
+        let temperature = driver::temperature(&device, tag);
+        // Keep a card on a transient status failure, but never publish a removed pack.
+        if status.is_none() && driver::tag(&device) != Some(tag) {
+            self.detected = None;
             return None;
         }
-        let model = driver::text(&device, tag, BatteryDeviceName).unwrap_or_default();
-        let maker = driver::text(&device, tag, BatteryManufactureName);
-        Some(Self {
-            path,
-            tag,
+        Some(pack.resource(key, number, status, seconds, temperature))
+    }
+}
+fn pack_key(path: &[u16], tag: u32) -> String {
+    format!("battery-{}-{tag}", wide_text(path))
+}
+fn is_discharging(state: u32) -> bool {
+    state & (BATTERY_CHARGING | BATTERY_DISCHARGING) == BATTERY_DISCHARGING
+}
+impl Pack {
+    fn read(device: &pnp::Device, tag: u32, info: BATTERY_INFORMATION) -> Self {
+        Self {
             info,
-            model,
-            maker,
-        })
+            model: driver::text(device, tag, BatteryDeviceName).unwrap_or_default(),
+            maker: driver::text(device, tag, BatteryManufactureName),
+            serial: driver::text(device, tag, BatterySerialNumber),
+            manufacture_date: driver::manufacture_date(device, tag),
+        }
     }
-    fn sample(&self, number: usize) -> Option<Resource> {
-        let device = pnp::Device::open_read(&self.path)?;
-        // The class driver rejects the old tag after removal/replacement.
-        let status = driver::status(&device, self.tag)?;
-        let seconds = if status.PowerState & BATTERY_DISCHARGING != 0 {
-            driver::remaining(&device, self.tag)
-        } else {
-            None
-        };
-        Some(self.resource(number, status, seconds))
-    }
-    fn resource(&self, number: usize, status: BATTERY_STATUS, seconds: Option<u32>) -> Resource {
-        let key = format!("battery-{}-{}", wide_text(&self.path), self.tag);
+    fn resource(
+        &self,
+        key: String,
+        number: usize,
+        status: Option<BATTERY_STATUS>,
+        seconds: Option<u32>,
+        temperature: Option<f64>,
+    ) -> Resource {
         let mut r = Resource::new(key, format!("Батарея {number}"), &self.model, Kind::Battery);
-        let remaining = capacity(status.Capacity);
+        let remaining = status.and_then(|s| capacity(s.Capacity));
         let full = capacity(self.info.FullChargedCapacity).filter(|&n| n > 0.);
         let design = capacity(self.info.DesignedCapacity).filter(|&n| n > 0.);
         let percent = remaining.zip(full).map(|(r, f)| (100. * r / f).min(100.));
         charge_series(&mut r, percent);
         let absolute = self.info.Capabilities & BATTERY_CAPACITY_RELATIVE == 0;
-        let watts = (absolute && status.Rate != BATTERY_UNKNOWN_RATE as i32)
-            .then(|| f64::from(status.Rate) / 1000.);
+        let watts = status
+            .filter(|s| absolute && s.Rate != BATTERY_UNKNOWN_RATE as i32)
+            .map(|s| f64::from(s.Rate) / 1000.);
         r.series.push(Series::new(
             "power",
             "Мощность батареи (+ заряд / − разряд)",
@@ -96,8 +137,9 @@ impl Pack {
             watts,
             None,
         ));
-        let volts =
-            (status.Voltage != BATTERY_UNKNOWN_VOLTAGE).then(|| f64::from(status.Voltage) / 1000.);
+        let volts = status
+            .filter(|s| s.Voltage != BATTERY_UNKNOWN_VOLTAGE)
+            .map(|s| f64::from(s.Voltage) / 1000.);
         r.series.push(Series::new(
             "voltage",
             "Напряжение батареи",
@@ -105,42 +147,66 @@ impl Pack {
             volts,
             None,
         ));
-        let charging = status.PowerState & BATTERY_CHARGING != 0;
-        let discharging = status.PowerState & BATTERY_DISCHARGING != 0;
-        let state = match (charging, discharging) {
-            (true, false) => "Заряжается",
-            (false, true) => "Разряжается",
-            (false, false) if percent == Some(100.) => "Полностью заряжена",
-            (false, false) => "Без зарядки и разряда",
-            (true, true) => "Не определено",
-        };
-        r.add("Состояние", state);
-        add_power_details(
-            &mut r,
-            Some(status.PowerState & BATTERY_POWER_ON_LINE != 0),
-            status.PowerState & BATTERY_CRITICAL != 0,
-            seconds.filter(|_| discharging && !charging),
-        );
-        if absolute {
-            for (label, value) in [
-                ("Остаток энергии", remaining),
-                ("Ёмкость полной зарядки", full),
-                ("Проектная ёмкость", design),
-            ] {
-                if let Some(mwh) = value {
-                    r.add(label, format!("{:.2} Вт·ч", mwh / 1000.).replace('.', ","));
-                }
+        r.series.push(Series::new(
+            "battery-temp",
+            "Температура батареи",
+            Unit::Celsius,
+            temperature,
+            None,
+        ));
+        let cap_text = |n: f64| {
+            if absolute {
+                format!("{:.2} Вт·ч", n / 1000.).replace('.', ",")
+            } else {
+                format!("{n:.0} отн. ед.")
             }
+        };
+        for (label, value) in [
+            (
+                if absolute {
+                    "Остаток энергии"
+                } else {
+                    "Остаток заряда"
+                },
+                remaining,
+            ),
+            ("Ёмкость полной зарядки", full),
+            ("Проектная ёмкость", design),
+        ] {
+            r.add(label, value.map_or_else(|| "—".into(), cap_text));
         }
-        if let Some((f, d)) = full.zip(design) {
-            r.add("Ёмкость от проектной", format!("{:.0} %", f / d * 100.));
+        if !absolute {
+            r.add("Единицы ёмкости", "Относительные; Вт·ч и Вт не передаются");
         }
-        if !matches!(self.info.CycleCount, 0 | u32::MAX) {
-            r.add("Циклы зарядки", self.info.CycleCount);
-        }
-        if let Some(maker) = &self.maker {
-            r.add("Производитель", maker);
-        }
+        let retained = full.zip(design).map(|(f, d)| f / d * 100.);
+        r.add("Ёмкость от проектной", Unit::Percent.format(retained));
+        r.add(
+            "Износ (оценка)",
+            Unit::Percent.format(retained.map(|p| (100. - p).max(0.))),
+        );
+        let cycles = self.info.CycleCount;
+        r.add(
+            "Циклы зарядки",
+            if matches!(cycles, 0 | u32::MAX) {
+                "—".into()
+            } else {
+                cycles.to_string()
+            },
+        );
+        r.add(
+            "Дата выпуска",
+            self.manufacture_date.as_deref().unwrap_or("—"),
+        );
+        r.add("Производитель", self.maker.as_deref().unwrap_or("—"));
+        r.add("Серийный номер", self.serial.as_deref().unwrap_or("—"));
+        r.add(
+            "Тип",
+            match self.info.Technology {
+                0 => "Неперезаряжаемая",
+                1 => "Перезаряжаемая",
+                _ => "—",
+            },
+        );
         let chemistry = &self.info.Chemistry;
         let end = chemistry
             .iter()
@@ -151,6 +217,36 @@ impl Pack {
             && s.bytes().all(|b| b.is_ascii_graphic() || b == b' ')
         {
             r.add("Химический состав", s.trim());
+        }
+        let state = status.map(|s| s.PowerState);
+        r.add(
+            "Состояние",
+            match state.map(|s| s & (BATTERY_CHARGING | BATTERY_DISCHARGING)) {
+                None => "Текущие показания недоступны",
+                Some(BATTERY_DISCHARGING) => "Разряжается",
+                Some(BATTERY_CHARGING) => "Заряжается",
+                Some(0) if percent == Some(100.) => "Полностью заряжена",
+                Some(0) => "Без зарядки и разряда",
+                _ => "Не определено",
+            },
+        );
+        add_power_details(
+            &mut r,
+            state.map(|s| s & BATTERY_POWER_ON_LINE != 0),
+            state.is_some_and(|s| s & BATTERY_CRITICAL != 0),
+            seconds.filter(|_| state.is_some_and(is_discharging)),
+        );
+        for (label, raw) in [
+            (
+                "Порог предупреждения · критический",
+                self.info.DefaultAlert1,
+            ),
+            ("Порог предупреждения · низкий", self.info.DefaultAlert2),
+            ("Резерв заряда контроллера", self.info.CriticalBias),
+        ] {
+            if let Some(n) = capacity(raw).filter(|&n| n > 0.) {
+                r.add(label, cap_text(n));
+            }
         }
         r.add("Источник данных", "Контроллер батареи · Windows");
         r

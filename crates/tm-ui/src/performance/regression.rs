@@ -21,13 +21,19 @@ pub(super) fn resource(key: &str, kind: Kind) -> Resource {
     }
 }
 #[test]
-fn battery_search_history_and_copy_keep_charge_power_and_voltage_separate() {
+fn battery_search_history_and_copy_include_controller_details_and_optional_temperature() {
     let mut pack = resource("battery-a", Kind::Battery);
     pack.title = "Батарея 1".into();
     pack.series = [
         ("charge", "Уровень заряда", Unit::Percent, Some(60.)),
         ("power", "Мощность батареи", Unit::Watts, Some(-9.5)),
         ("voltage", "Напряжение", Unit::Volts, None),
+        (
+            "battery-temp",
+            "Температура батареи",
+            Unit::Celsius,
+            Some(26.5),
+        ),
     ]
     .map(|(key, label, unit, value)| Series {
         key: key.into(),
@@ -37,8 +43,11 @@ fn battery_search_history_and_copy_keep_charge_power_and_voltage_separate() {
         limit: None,
     })
     .into();
-    pack.details
-        .push(("Состояние".into(), "Разряжается".into()));
+    pack.details.extend([
+        ("Состояние".into(), "Разряжается".into()),
+        ("Дата выпуска".into(), "29.02.2024".into()),
+        ("Ёмкость полной зарядки".into(), "48,00 Вт·ч".into()),
+    ]);
     let cpu = resource("cpu", Kind::Cpu);
     let mut p = Performance::default();
     let at = Instant::now();
@@ -50,12 +59,15 @@ fn battery_search_history_and_copy_keep_charge_power_and_voltage_separate() {
     assert_eq!(p.selected, pack.key);
     let report = copy_resource(&pack);
     assert!(report.contains("Мощность батареи\t-9,5 Вт") && report.contains("Напряжение\t—"));
+    assert!(report.contains("Дата выпуска\t29.02.2024"));
+    assert!(report.contains("Ёмкость полной зарядки\t48,00 Вт·ч"));
+    assert!(report.contains("Температура батареи\t26,5 °C"));
     pack.series[1].value = None;
     p.ingest(sample(
         at + Duration::from_secs(1),
         vec![cpu.clone(), pack.clone()],
     ));
-    assert_eq!(battery_plots(&pack, &p.history, false).len(), 2);
+    assert_eq!(battery_plots(&pack, &p.history, false).len(), 3);
     assert_eq!(battery_plots(&pack, &p.history, true)[0].key, "charge");
     assert_eq!(p.history[&pack.key]["power"].back().unwrap().1, None);
     p.ingest(sample(at + Duration::from_secs(2), vec![cpu]));
