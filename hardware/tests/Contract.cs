@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.IO;
+using System.IO.MemoryMappedFiles;
+using System.Threading;
 using System.Security.Cryptography;
 using LibreHardwareMonitor.Hardware;
 namespace TM.Hardware {
@@ -186,6 +189,52 @@ namespace TM.Hardware {
             Require(f.channels.Single(c=>c.key=="cores-power").value==12 && f.channels.Single(c=>c.key=="dram-power").value==0);
             Console.WriteLine("Intel CPU: hybrid core temperatures, single core, core maximum and independent RAPL domains OK.");
         }
+        static void CpuPublicationRecovers() {
+            var name=@"Local\TM.Hardware.Contract."+Guid.NewGuid().ToString("N");
+            using(var stop=new ManualResetEvent(false))
+            using(var finished=new ManualResetEvent(false)){
+                var producer=new Thread(()=>{
+                    try {
+                        int attempts=0;
+                        Host.RunSensor(stop,()=>{
+                            if(++attempts==1)throw new IOException("Injected publication failure");
+                            SensorEndpoint.Run(name,false,stop,()=>true,()=>{
+                                var f=new Frame{stamp=SensorWire.Now,mode="driver",memory="unavailable"};
+                                Collector.Cpu(f,0,false,SensorType.Temperature,"Core (Tctl/Tdie)",71,true);
+                                return f;
+                            });
+                        });
+                    } finally {finished.Set();}
+                });
+                producer.IsBackground=true;
+                producer.Start();
+                try {
+                    var timeout=System.Diagnostics.Stopwatch.StartNew();
+                    while(timeout.ElapsedMilliseconds<8000 && !finished.WaitOne(20)){
+                        try {
+                            using(var refresh=EventWaitHandle.OpenExisting(name+".Refresh"))
+                            using(var file=MemoryMappedFile.OpenExisting(name,MemoryMappedFileRights.Read))
+                            using(var view=file.CreateViewAccessor(0,0,MemoryMappedFileAccess.Read)){
+                                refresh.Set();
+                                int seq=view.ReadInt32(0);
+                                if(seq==0 || (seq&1)!=0)continue;
+                                var bytes=new byte[view.ReadInt32(4)];
+                                view.ReadArray(8,bytes,0,bytes.Length);
+                                if(view.ReadInt32(0)!=seq)continue;
+                                var text=System.Text.Encoding.UTF8.GetString(bytes);
+                                Require(text.Contains("\"owner\":\"cpu\"") && text.Contains("\"value\":71"));
+                                Console.WriteLine("CPU sensors: a failed publisher reopens and delivers a committed temperature frame.");
+                                return;
+                            }
+                        } catch(WaitHandleCannotBeOpenedException){} catch(FileNotFoundException){}
+                    }
+                    throw new InvalidOperationException("CPU sensor publication never recovered");
+                } finally {
+                    stop.Set();
+                    Require(producer.Join(3000));
+                }
+            }
+        }
         static void Main(){
             try {
                 var data=PagingEndpoint.Capture(new byte[PagingEndpoint.Capacity-8]);
@@ -199,7 +248,7 @@ namespace TM.Hardware {
             var sample=frame["sample"] as Dictionary<string,object>;
             Require(Convert.ToInt64(frame["stamp"])>0 && (sample.ContainsKey("Ok") || sample.ContainsKey("Err")));
             Console.WriteLine("CPU monitoring: packaged native collector returned a "+(sample.ContainsKey("Ok")?"measurement":"diagnostic")+" through the service ABI.");
-            HotspotReadout();Reconnect();GpuReadings();IntelCpuReadings();
+            CpuPublicationRecovers();HotspotReadout();Reconnect();GpuReadings();IntelCpuReadings();
             MemoryTimings();Clocks();Rails();
         }
     }

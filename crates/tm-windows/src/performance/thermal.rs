@@ -15,12 +15,18 @@ pub(super) fn processor(r: &mut Resource, precise: Values, mut zones: Values) {
     }
     for (id, k) in zones {
         if !id.is_empty() && !id.eq_ignore_ascii_case("_Total") && (173.15..=473.15).contains(&k) {
-            r.add(
-                &format!(
-                    "Термозона ACPI · {}",
-                    id.strip_prefix(r"\_TZ.").unwrap_or(&id)
-                ),
-                Unit::Celsius.format(Some(k - 273.15)),
+            let label = format!(
+                "Термозона ACPI · {}",
+                id.strip_prefix(r"\_TZ.").unwrap_or(&id)
+            );
+            let c = k - 273.15;
+            r.add(&label, Unit::Celsius.format(Some(c)));
+            r.diagnostics.sensor(
+                &format!("acpi-zone-{id}"),
+                &label,
+                Unit::Celsius,
+                c,
+                "Windows · ACPI",
             );
         }
     }
@@ -123,6 +129,25 @@ pub(super) fn extend(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn acpi_is_chartable_but_not_a_cpu_package_sensor() {
+        let mut cpu = Resource::new("cpu", "", "", Kind::Cpu);
+        processor(
+            &mut cpu,
+            [(r"\_TZ.THRM".into(), 3482.)].into_iter().collect(),
+            [(r"\_TZ.THRM".into(), 347.)].into_iter().collect(),
+        );
+        let s = cpu.diagnostics.get(r"acpi-zone-\_TZ.THRM").unwrap();
+        assert_eq!(s.series.label, "Термозона ACPI · THRM");
+        assert_eq!(s.source, "Windows · ACPI");
+        assert_eq!(s.series.unit.format(s.series.value), "75,1 °C");
+        assert!(
+            !cpu.diagnostics
+                .sensors
+                .iter()
+                .any(|s| s.series.key.starts_with("cpu-"))
+        );
+    }
     #[test]
     fn driver_activity_only_replaces_missing_windows_load() {
         let mut gpu = Resource::new("gpu", "", "", Kind::Gpu);

@@ -24,7 +24,7 @@ pub enum ServiceState {
     Unknown,
 }
 impl ServiceState {
-    fn read(name: &str) -> Self {
+    pub(super) fn read(name: &str) -> Self {
         use windows_sys::Win32::{
             Foundation::{ERROR_ACCESS_DENIED, ERROR_SERVICE_DOES_NOT_EXIST},
             System::Services::*,

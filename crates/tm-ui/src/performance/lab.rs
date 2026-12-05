@@ -253,7 +253,9 @@ impl Views {
         }
         let has = |prefix: &str| {
             sensors.iter().any(|s| {
-                s.series.value.is_some_and(f64::is_finite) && s.series.key.contains(prefix)
+                s.series.value.is_some_and(f64::is_finite)
+                    && s.series.key.starts_with("cpu-")
+                    && s.series.key.contains(prefix)
             })
         };
         let mut missing = Vec::new();

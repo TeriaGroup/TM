@@ -23,12 +23,17 @@ namespace TM.Hardware {
             paging = new Thread(delegate() { PagingEndpoint.Run(cpuStop); });
             paging.IsBackground = true;
             paging.Start();
-            worker = new Thread(delegate() {
-                try { Publish(GlobalName, true, null); }
-                catch(IOException) {} catch(UnauthorizedAccessException) {} catch(WaitHandleCannotBeOpenedException) {}
-            });
+            worker = new Thread(delegate() { Publish(GlobalName,true,null); });
             worker.IsBackground = true;
             worker.Start();
+        }
+        internal static void RunSensor(WaitHandle stop,Action run) {
+            while(!stop.WaitOne(0)){
+                try {run();}
+                catch(IOException){} catch(UnauthorizedAccessException){} catch(WaitHandleCannotBeOpenedException){}
+                // A failed endpoint must not take the other publishers down or spin.
+                if(stop.WaitOne(2000))break;
+            }
         }
         protected override void OnStop() {
             stop.Set(); cpuStop.Set();
@@ -42,20 +47,19 @@ namespace TM.Hardware {
                 Thread die=null,controller=null;
                 if(service) {
                     die=new Thread(delegate(){
-                        try {SensorEndpoint.Run(name+".Hotspot",true,stop,()=>true,collector.ReadHotspot);}
-                        catch(IOException){} catch(UnauthorizedAccessException){} catch(WaitHandleCannotBeOpenedException){}
+                        RunSensor(stop,()=>SensorEndpoint.Run(name+".Hotspot",true,stop,()=>true,collector.ReadHotspot));
                     });
                     die.IsBackground=true;
                     die.Start();
                     controller=new Thread(delegate(){
-                        try {SensorEndpoint.Run(name+".Controller",true,stop,()=>true,collector.ReadController);}
-                        catch(IOException){} catch(UnauthorizedAccessException){} catch(WaitHandleCannotBeOpenedException){}
+                        RunSensor(stop,()=>SensorEndpoint.Run(name+".Controller",true,stop,()=>true,collector.ReadController));
                     });
                     controller.IsBackground=true;
                     controller.Start();
                 }
                 try {
-                    SensorEndpoint.Run(name,service,stop,()=>parent==null || !parent.HasExited,collector.Read);
+                    if(service) RunSensor(stop,()=>SensorEndpoint.Run(name,true,stop,()=>true,collector.Read));
+                    else SensorEndpoint.Run(name,false,stop,()=>!parent.HasExited,collector.Read);
                 } finally {
                     if(die!=null){stop.Set();die.Join();controller.Join();}
                 }

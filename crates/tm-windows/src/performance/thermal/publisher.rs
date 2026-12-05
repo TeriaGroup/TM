@@ -1,7 +1,10 @@
 //! Only the TM publisher can produce these data. A reader requests a refresh by setting an event;
 //! neither the shared section nor the refresh event accepts a device command or address.
 use super::{Kind, Resource, Unit};
-use crate::performance::{hotspot::millis as now, memory::spd};
+use crate::performance::{
+    hotspot::{ServiceState, millis as now},
+    memory::spd,
+};
 use crate::publication::request;
 use serde::Deserialize;
 use std::{
@@ -10,7 +13,9 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use windows_sys::Win32::{System::Threading::CREATE_NO_WINDOW, UI::Shell::IsUserAnAdmin};
+use windows_sys::Win32::{
+    Foundation::ERROR_ACCESS_DENIED, System::Threading::CREATE_NO_WINDOW, UI::Shell::IsUserAnAdmin,
+};
 const CAP: usize = 128 * 1024;
 const GLOBAL: &str = r"Global\Dufa.TM.Sensors.v1";
 mod die;
@@ -79,6 +84,7 @@ fn snapshot(name: &str) -> Option<(u32, Vec<u8>)> {
 pub(in crate::performance) struct Reader {
     child: Option<Child>,
     retry: Option<Instant>,
+    service_state: Option<(Instant, ServiceState)>,
     last: Vec<Dump>,
     modules: Arc<[spd::Module]>,
 }
@@ -133,9 +139,39 @@ impl Reader {
             .ok();
         "Запускается компонент датчиков TM."
     }
+    fn unavailable(&mut self, error: &std::io::Error) -> &'static str {
+        if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) {
+            return "Windows отказала в доступе к каналу службы датчиков TM.";
+        }
+        let at = Instant::now();
+        let state = match self.service_state {
+            Some((prior, state)) if at.duration_since(prior) < Duration::from_secs(5) => state,
+            _ => {
+                let state = ServiceState::read("TMHardwareSensors");
+                self.service_state = Some((at, state));
+                state
+            }
+        };
+        match state {
+            ServiceState::Running => {
+                "Служба датчиков TM запущена, но канал аппаратных датчиков не отвечает."
+            }
+            ServiceState::Stopped => "Служба датчиков TM остановлена.",
+            ServiceState::Starting => "Служба датчиков TM запускается.",
+            ServiceState::NotInstalled => {
+                "Служба датчиков не установлена. Показания ЦП и SPD доступны через TM-Setup.exe."
+            }
+            _ => "Нет связи со службой датчиков TM.",
+        }
+    }
     pub(super) fn sample(&mut self, resources: &mut [Resource]) {
         let local = format!(r"Local\Dufa.TM.Sensors.v1.{}", std::process::id());
-        let global = request(GLOBAL).is_ok();
+        let refresh = request(GLOBAL);
+        let global = refresh.is_ok();
+        let collector = match refresh {
+            Ok(()) => "Ожидание снимка службы датчиков TM.",
+            Err(error) => self.unavailable(&error),
+        };
         let t = now();
         let (desktop, gpu_status) = if request(&local).is_ok() {
             (
@@ -161,14 +197,11 @@ impl Reader {
             }
             r.diagnostics.collector = if r.kind == Kind::Gpu {
                 gpu_status
-            } else if global {
-                "Ожидание снимка службы датчиков TM."
             } else {
-                "Нет связи со службой датчиков TM. В переносимом режиме доступны датчики пользовательского сеанса."
+                collector
             };
             if r.kind == Kind::Memory && !global {
-                r.diagnostics.spd_state =
-                    "Профили SPD считывает служба TMHardwareSensors из установщика TM.";
+                r.diagnostics.spd_state = collector;
             }
         }
         self.service_publications(resources, GLOBAL, global);
@@ -217,9 +250,15 @@ impl Reader {
         } else {
             ram::publish(resources, &f, t);
             self.inventory(&f);
-            for r in resources.iter_mut().filter(|r| r.kind == Kind::Memory) {
+            for r in resources
+                .iter_mut()
+                .filter(|r| matches!(r.kind, Kind::Cpu | Kind::Memory))
+            {
                 r.diagnostics.collector =
                     "Общий опрос датчиков не обновляется. Проверьте службу TMHardwareSensors.";
+                if r.kind == Kind::Cpu {
+                    continue;
+                }
                 r.diagnostics.spd = self.modules.clone();
                 r.diagnostics.spd_state = "Служба не вернула свежую инвентаризацию SPD.";
                 r.diagnostics.firmware_at_ms = (f.inventory_stamp > 0
