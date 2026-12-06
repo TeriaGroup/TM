@@ -39,7 +39,7 @@ struct ThreadId {
 }
 type Times = HashMap<ThreadId, Option<u64>>;
 
-fn clock() -> u64 {
+pub(super) fn clock() -> u64 {
     let mut now = FILETIME::default();
     unsafe { GetSystemTimePreciseAsFileTime(&mut now) };
     crate::ticks(now)

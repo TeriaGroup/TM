@@ -238,6 +238,11 @@ namespace TM.Hardware {
         }
         static void Main(){
             try {
+                var interval=NetworkEndpoint.Capture(new byte[NetworkEndpoint.Capacity-8]);
+                Require(System.Text.Encoding.UTF8.GetString(interval.Array,interval.Offset,interval.Count)=="null");
+                Console.WriteLine("Network monitoring: native collector/export loaded; no incomplete interval was published.");
+            } finally {NetworkEndpoint.TmStopNetwork();}
+            try {
                 var data=PagingEndpoint.Capture(new byte[PagingEndpoint.Capacity-8]);
                 var text=System.Text.Encoding.UTF8.GetString(data.Array,data.Offset,data.Count);
                 var paging=new System.Web.Script.Serialization.JavaScriptSerializer().DeserializeObject(text) as Dictionary<string,object>;

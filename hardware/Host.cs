@@ -14,7 +14,7 @@ namespace TM.Hardware {
         [DllImport("kernel32.dll",SetLastError=true)] static extern bool SetDefaultDllDirectories(uint flags);
         readonly ManualResetEvent stop = new ManualResetEvent(false);
         readonly ManualResetEvent cpuStop = new ManualResetEvent(false);
-        Thread worker, cpu, paging;
+        Thread worker, cpu, paging, network;
         Host() { ServiceName = ServiceId; CanStop = true; AutoLog = false; }
         protected override void OnStart(string[] args) {
             cpu = new Thread(delegate() { CpuEndpoint.Run(cpuStop); });
@@ -23,6 +23,9 @@ namespace TM.Hardware {
             paging = new Thread(delegate() { PagingEndpoint.Run(cpuStop); });
             paging.IsBackground = true;
             paging.Start();
+            network = new Thread(delegate() { NetworkEndpoint.Run(cpuStop); });
+            network.IsBackground = true;
+            network.Start();
             worker = new Thread(delegate() { Publish(GlobalName,true,null); });
             worker.IsBackground = true;
             worker.Start();
@@ -31,6 +34,7 @@ namespace TM.Hardware {
             stop.Set(); cpuStop.Set();
             if (cpu != null && !cpu.Join(3000)) { RequestAdditionalTime(10000); cpu.Join(10000); }
             if (paging != null && !paging.Join(3000)) { RequestAdditionalTime(10000); paging.Join(10000); }
+            if (network != null && !network.Join(3000)) { RequestAdditionalTime(10000); network.Join(10000); }
             if (worker != null) worker.Join(3500);
         }
         static bool Admin { get { return new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator); } }

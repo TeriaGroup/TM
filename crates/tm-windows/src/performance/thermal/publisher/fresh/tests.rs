@@ -163,4 +163,33 @@ fn csharp_publisher_to_rust_readout_rejects_old_samples_and_never_substitutes_an
     assert_eq!(sample.processors.unwrap()[0], Some(37.5));
     assert!(sample.threads.iter().all(|t| t.pid == pid));
     fixture.stop();
+    check_process_network(&exe, &format!("{base}.Network"));
+}
+
+fn check_process_network(exe: &Path, name: &str) {
+    for (mode, expected) in [("network-stale", None), ("network", Some(65536.))] {
+        let fixture = Fixture::start(exe, name, mode);
+        let pid = fixture.0.id();
+        let mut collector = crate::details::Collector::default();
+        // Keep the process alive for a full interval before requesting a measurement.
+        std::thread::sleep(Duration::from_millis(1150));
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut received = false;
+        loop {
+            let rows = collector.sample_with_network_endpoint(name).unwrap();
+            let fixture = rows.iter().find(|r| r.key.pid == pid).unwrap();
+            if expected.is_some() && fixture.network_bps == expected {
+                assert!(fixture.activity.network_trace);
+                received = true;
+                break;
+            }
+            assert!(fixture.network_bps.is_none());
+            if Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(40));
+        }
+        assert_eq!(received, expected.is_some());
+        fixture.stop();
+    }
 }

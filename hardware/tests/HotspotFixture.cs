@@ -20,6 +20,14 @@ namespace TM.Hardware {
                 return new ArraySegment<byte>(Encoding.UTF8.GetBytes(data));
             }
         }
+        static ArraySegment<byte> NetworkFrame(bool stale) {
+            using(var process=Process.GetCurrentProcess()) {
+                long end=DateTime.UtcNow.ToFileTimeUtc()-(stale?60000000:0);
+                string data="{\"start\":"+(end-10000000)+",\"end\":"+end+
+                    ",\"transfers\":{\""+process.Id+"\":{\"bytes\":65536,\"first\":"+end+"}}}";
+                return new ArraySegment<byte>(Encoding.UTF8.GetBytes(data));
+            }
+        }
         sealed class Thermometer : IDieReader {
             internal bool previous;
             public ThermalRead Die(NvidiaThermals.Board b){
@@ -37,6 +45,10 @@ namespace TM.Hardware {
                 input.IsBackground=true;input.Start();
                 if(args[1]=="cpu") {
                     SensorEndpoint.RunBytes(args[0],false,stop,()=>true,1024*1024,CpuFrame);
+                    return 0;
+                }
+                if(args[1]=="network" || args[1]=="network-stale") {
+                    SensorEndpoint.RunBytes(args[0],false,stop,()=>true,256*1024,()=>NetworkFrame(args[1]=="network-stale"));
                     return 0;
                 }
                 SensorEndpoint.Run(args[0],false,stop,()=>true,()=>{

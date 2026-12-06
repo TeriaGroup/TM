@@ -129,8 +129,7 @@ pub struct Collector {
     versions: HashMap<String, (String, String)>,
     disk: Option<disks::DiskSampler>,
     disk_retry: Option<Instant>,
-    network: Option<network::Network>,
-    network_retry: Option<Instant>,
+    network: network::Reader,
     inspect_paging: bool,
     paging_wait: Option<Instant>,
     last: Option<Instant>,
@@ -220,7 +219,7 @@ impl Collector {
         &mut self,
         snapshot: &mut crate::performance::Snapshot,
     ) -> io::Result<Vec<Record>> {
-        let mut rows = self.sample_inner(Some(&snapshot.paging))?;
+        let mut rows = self.sample_inner(Some(&snapshot.paging), network::ENDPOINT)?;
         for r in &mut rows {
             if let Some(a) = snapshot.accelerators.process(r.key) {
                 r.graphics.clone_from(a);
@@ -268,11 +267,19 @@ impl Collector {
         Ok(rows)
     }
     pub fn sample(&mut self) -> io::Result<Vec<Record>> {
-        self.sample_inner(None)
+        self.sample_inner(None, network::ENDPOINT)
+    }
+    #[cfg(test)]
+    pub(crate) fn sample_with_network_endpoint(
+        &mut self,
+        endpoint: &str,
+    ) -> io::Result<Vec<Record>> {
+        self.sample_inner(None, endpoint)
     }
     fn sample_inner(
         &mut self,
         paging: Option<&crate::performance::paging::Paging>,
+        network_endpoint: &str,
     ) -> io::Result<Vec<Record>> {
         let now = Instant::now();
         let entries = match self.native.read() {
@@ -296,13 +303,6 @@ impl Collector {
             disks::DiskSampler::is_live,
             || disks::DiskSampler::start(paging),
         );
-        let network_started = refresh_trace(
-            &mut self.network,
-            &mut self.network_retry,
-            now,
-            network::Network::is_live,
-            network::Network::start,
-        );
         if let (Some(s), Some(p)) = (&mut self.disk, paging) {
             s.watch(p);
         }
@@ -321,7 +321,7 @@ impl Collector {
         }
         let elapsed = dt.map(|d| d.as_secs_f64());
         let previous = std::mem::take(&mut self.baselines);
-        let network = self.network.as_ref().and_then(network::Network::take);
+        let network = self.network.sample(network_endpoint);
         let mut rows = Vec::with_capacity(entries.len());
         let no_graphics = std::sync::Arc::default();
         let mut readings = Vec::with_capacity(entries.len());
@@ -464,13 +464,7 @@ impl Collector {
             if key.created_at.is_some() {
                 self.baselines.insert(key, current);
             }
-            let network_bps = if !network_started && before.is_some() && elapsed.is_some() {
-                network
-                    .as_ref()
-                    .and_then(|by_pid| Some(*by_pid.get(&pid).unwrap_or(&0) as f64 / elapsed?))
-            } else {
-                None
-            };
+            let network_bps = network.as_ref().and_then(|interval| interval.rate(key));
             readings.push(ProcessReading {
                 key,
                 name: id.name.clone(),
