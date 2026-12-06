@@ -8,6 +8,14 @@ using System.Threading;
 namespace TM.Hardware {
     // One writer, read-only snapshots, a fixed refresh event. No caller-supplied device or operation.
     internal static class SensorEndpoint {
+        internal static void RunService(WaitHandle stop,Action run) {
+            while(!stop.WaitOne(0)){
+                try {run();}
+                catch(IOException){} catch(UnauthorizedAccessException){} catch(WaitHandleCannotBeOpenedException){}
+                // Retry a failed endpoint without affecting the other publishers.
+                if(stop.WaitOne(2000))break;
+            }
+        }
         static EventWaitHandle Notification(string name,SecurityIdentifier owner,SecurityIdentifier readers) {
             var rules=new EventWaitHandleSecurity();
             rules.SetAccessRuleProtection(true,false);

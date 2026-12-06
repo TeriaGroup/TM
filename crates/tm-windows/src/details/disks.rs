@@ -201,6 +201,9 @@ pub(super) struct DiskSampler {
 }
 
 impl DiskSampler {
+    pub(super) fn is_live(&self) -> bool {
+        self.live.load(Ordering::Acquire) && self.consumer.as_ref().is_none_or(|t| !t.is_finished())
+    }
     pub(super) fn start(paging: Option<&Paging>) -> Option<Self> {
         Self::start_trace(paging, false)
     }
@@ -369,7 +372,7 @@ impl DiskSampler {
         }
     }
     pub fn page_rates(&mut self, p: &mut Paging) {
-        if !self.live.load(Ordering::Acquire) {
+        if !self.is_live() {
             return;
         }
         let now = Instant::now();
@@ -430,7 +433,7 @@ impl DiskSampler {
         let continuous = loss.is_some() && self.disk_loss == loss;
         self.disk_loss = loss;
         let start = self.since.replace(now);
-        if !self.live.load(Ordering::Acquire) {
+        if !self.is_live() {
             return false;
         }
         let Ok(mut events) = self.events.lock() else {

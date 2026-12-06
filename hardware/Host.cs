@@ -27,14 +27,6 @@ namespace TM.Hardware {
             worker.IsBackground = true;
             worker.Start();
         }
-        internal static void RunSensor(WaitHandle stop,Action run) {
-            while(!stop.WaitOne(0)){
-                try {run();}
-                catch(IOException){} catch(UnauthorizedAccessException){} catch(WaitHandleCannotBeOpenedException){}
-                // A failed endpoint must not take the other publishers down or spin.
-                if(stop.WaitOne(2000))break;
-            }
-        }
         protected override void OnStop() {
             stop.Set(); cpuStop.Set();
             if (cpu != null && !cpu.Join(3000)) { RequestAdditionalTime(10000); cpu.Join(10000); }
@@ -47,18 +39,18 @@ namespace TM.Hardware {
                 Thread die=null,controller=null;
                 if(service) {
                     die=new Thread(delegate(){
-                        RunSensor(stop,()=>SensorEndpoint.Run(name+".Hotspot",true,stop,()=>true,collector.ReadHotspot));
+                        SensorEndpoint.RunService(stop,()=>SensorEndpoint.Run(name+".Hotspot",true,stop,()=>true,collector.ReadHotspot));
                     });
                     die.IsBackground=true;
                     die.Start();
                     controller=new Thread(delegate(){
-                        RunSensor(stop,()=>SensorEndpoint.Run(name+".Controller",true,stop,()=>true,collector.ReadController));
+                        SensorEndpoint.RunService(stop,()=>SensorEndpoint.Run(name+".Controller",true,stop,()=>true,collector.ReadController));
                     });
                     controller.IsBackground=true;
                     controller.Start();
                 }
                 try {
-                    if(service) RunSensor(stop,()=>SensorEndpoint.Run(name,true,stop,()=>true,collector.Read));
+                    if(service) SensorEndpoint.RunService(stop,()=>SensorEndpoint.Run(name,true,stop,()=>true,collector.Read));
                     else SensorEndpoint.Run(name,false,stop,()=>!parent.HasExited,collector.Read);
                 } finally {
                     if(die!=null){stop.Set();die.Join();controller.Join();}

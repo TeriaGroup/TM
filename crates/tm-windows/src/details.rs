@@ -20,7 +20,7 @@ use std::{
     io,
     mem::size_of,
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
-    time::Instant,
+    time::{Duration, Instant},
 };
 use tm_core::{ProcessKey, ProcessReading, Sampler};
 
@@ -128,10 +128,88 @@ pub struct Collector {
     identities: HashMap<ProcessKey, Identity>,
     versions: HashMap<String, (String, String)>,
     disk: Option<disks::DiskSampler>,
+    disk_retry: Option<Instant>,
     network: Option<network::Network>,
+    network_retry: Option<Instant>,
     inspect_paging: bool,
-    started: bool,
+    paging_wait: Option<Instant>,
     last: Option<Instant>,
+}
+
+/// A stopped consumer invalidates its counters immediately, even during backoff.
+fn refresh_trace<T>(
+    trace: &mut Option<T>,
+    attempted: &mut Option<Instant>,
+    now: Instant,
+    is_live: impl FnOnce(&T) -> bool,
+    start: impl FnOnce() -> Option<T>,
+) -> bool {
+    if trace.as_ref().is_some_and(is_live) {
+        return false;
+    }
+    drop(trace.take());
+    if attempted.is_some_and(|at| now.saturating_duration_since(at) < Duration::from_secs(30)) {
+        return false;
+    }
+    *attempted = Some(now);
+    *trace = start();
+    trace.is_some()
+}
+
+#[cfg(test)]
+mod trace_tests {
+    use super::*;
+    #[test]
+    fn failed_trace_is_removed_immediately_and_only_restarted_after_backoff() {
+        let now = Instant::now();
+        let after = |seconds| now + Duration::from_secs(seconds);
+        let mut trace = None;
+        let mut attempted = None;
+        assert!(!refresh_trace(
+            &mut trace,
+            &mut attempted,
+            now,
+            |v| *v,
+            || None
+        ));
+        assert!(!refresh_trace(
+            &mut trace,
+            &mut attempted,
+            after(29),
+            |v| *v,
+            || panic!("too early")
+        ));
+        assert!(refresh_trace(
+            &mut trace,
+            &mut attempted,
+            after(30),
+            |v| *v,
+            || Some(true)
+        ));
+        assert!(!refresh_trace(
+            &mut trace,
+            &mut attempted,
+            after(31),
+            |v| *v,
+            || panic!("healthy")
+        ));
+        trace = Some(false);
+        assert!(!refresh_trace(
+            &mut trace,
+            &mut attempted,
+            after(32),
+            |v| *v,
+            || panic!("too early")
+        ));
+        assert!(trace.is_none());
+        assert!(refresh_trace(
+            &mut trace,
+            &mut attempted,
+            after(60),
+            |v| *v,
+            || Some(true)
+        ));
+    }
 }
 
 impl Collector {
@@ -164,7 +242,9 @@ impl Collector {
         if self.inspect_paging
             && snapshot.paging.io == crate::performance::paging::IoStatus::Unavailable
         {
-            disks::publication::sample(&mut snapshot.paging);
+            disks::publication::sample(&mut snapshot.paging, &mut self.paging_wait);
+        } else {
+            self.paging_wait = None;
         }
         snapshot.paging.processes.sort_unstable_by(|a, b| {
             let io = |p: &crate::performance::paging::ProcessMemory| {
@@ -209,11 +289,20 @@ impl Collector {
                 })
                 .collect(),
         };
-        if !self.started {
-            self.disk = disks::DiskSampler::start(paging);
-            self.network = network::Network::start();
-            self.started = true;
-        }
+        refresh_trace(
+            &mut self.disk,
+            &mut self.disk_retry,
+            now,
+            disks::DiskSampler::is_live,
+            || disks::DiskSampler::start(paging),
+        );
+        let network_started = refresh_trace(
+            &mut self.network,
+            &mut self.network_retry,
+            now,
+            network::Network::is_live,
+            network::Network::start,
+        );
         if let (Some(s), Some(p)) = (&mut self.disk, paging) {
             s.watch(p);
         }
@@ -232,7 +321,7 @@ impl Collector {
         }
         let elapsed = dt.map(|d| d.as_secs_f64());
         let previous = std::mem::take(&mut self.baselines);
-        let network = self.network.as_ref().map(|n| n.take());
+        let network = self.network.as_ref().and_then(network::Network::take);
         let mut rows = Vec::with_capacity(entries.len());
         let no_graphics = std::sync::Arc::default();
         let mut readings = Vec::with_capacity(entries.len());
@@ -375,7 +464,7 @@ impl Collector {
             if key.created_at.is_some() {
                 self.baselines.insert(key, current);
             }
-            let network_bps = if before.is_some() && elapsed.is_some() {
+            let network_bps = if !network_started && before.is_some() && elapsed.is_some() {
                 network
                     .as_ref()
                     .and_then(|by_pid| Some(*by_pid.get(&pid).unwrap_or(&0) as f64 / elapsed?))

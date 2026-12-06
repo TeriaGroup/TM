@@ -196,9 +196,10 @@ namespace TM.Hardware {
                 var producer=new Thread(()=>{
                     try {
                         int attempts=0;
-                        Host.RunSensor(stop,()=>{
+                        SensorEndpoint.RunService(stop,()=>{
                             if(++attempts==1)throw new IOException("Injected publication failure");
                             SensorEndpoint.Run(name,false,stop,()=>true,()=>{
+                                if(attempts==2)throw new IOException("Injected read failure after opening the publication");
                                 var f=new Frame{stamp=SensorWire.Now,mode="driver",memory="unavailable"};
                                 Collector.Cpu(f,0,false,SensorType.Temperature,"Core (Tctl/Tdie)",71,true);
                                 return f;
@@ -223,7 +224,7 @@ namespace TM.Hardware {
                                 if(view.ReadInt32(0)!=seq)continue;
                                 var text=System.Text.Encoding.UTF8.GetString(bytes);
                                 Require(text.Contains("\"owner\":\"cpu\"") && text.Contains("\"value\":71"));
-                                Console.WriteLine("CPU sensors: a failed publisher reopens and delivers a committed temperature frame.");
+                                Console.WriteLine("CPU sensors: publisher recovers from startup and runtime I/O failures and delivers a committed frame.");
                                 return;
                             }
                         } catch(WaitHandleCannotBeOpenedException){} catch(FileNotFoundException){}

@@ -1,5 +1,4 @@
 using System;
-using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
 
@@ -17,13 +16,14 @@ namespace TM.Hardware {
             return new ArraySegment<byte>(data,0,size<=(ulong)data.Length?(int)size:0);
         }
         internal static void Run(WaitHandle stop) {
+            var data=new byte[Capacity-8];
             try {
-                var data=new byte[Capacity-8];
-                try {
-                    SensorEndpoint.RunBytes(@"Global\Dufa.TM.Paging.v1",true,stop,()=>true,Capacity,()=>Capture(data),TmStopPaging);
-                } finally {TmStopPaging();}
-            } catch(IOException) {} catch(UnauthorizedAccessException) {} catch(WaitHandleCannotBeOpenedException) {}
-              catch(DllNotFoundException) {} catch(EntryPointNotFoundException) {} catch(BadImageFormatException) {}
+                SensorEndpoint.RunService(stop,()=>{
+                    try {
+                        SensorEndpoint.RunBytes(@"Global\Dufa.TM.Paging.v1",true,stop,()=>true,Capacity,()=>Capture(data),TmStopPaging);
+                    } finally {TmStopPaging();}
+                });
+            } catch(DllNotFoundException) {} catch(EntryPointNotFoundException) {} catch(BadImageFormatException) {}
         }
     }
 }

@@ -6,7 +6,6 @@ use serde::{Deserialize, Serialize};
 use std::{
     cell::RefCell,
     collections::HashMap,
-    sync::atomic::Ordering,
     time::{Duration, Instant},
 };
 
@@ -25,7 +24,7 @@ struct Service {
     files: Reader,
     processes: super::super::system::Reader,
     trace: Option<DiskSampler>,
-    retry: Instant,
+    retry: Option<Instant>,
 }
 impl Service {
     fn new() -> Self {
@@ -33,21 +32,21 @@ impl Service {
             files: Reader::new(),
             processes: Default::default(),
             trace: None,
-            retry: Instant::now(),
+            retry: None,
         }
     }
     fn read(&mut self) -> Frame {
         let mut p = self.files.sample(None);
         if p.files.as_ref().is_none_or(Vec::is_empty) {
             self.trace.take();
-        } else if self
-            .trace
-            .as_ref()
-            .is_none_or(|s| !s.live.load(Ordering::Acquire))
-            && Instant::now() >= self.retry
-        {
-            self.trace = DiskSampler::start_trace(Some(&p), true);
-            self.retry = Instant::now() + Duration::from_secs(30);
+        } else {
+            super::super::refresh_trace(
+                &mut self.trace,
+                &mut self.retry,
+                Instant::now(),
+                DiskSampler::is_live,
+                || DiskSampler::start_trace(Some(&p), true),
+            );
         }
         if let Some(trace) = &mut self.trace {
             trace.watch(&p);
@@ -127,17 +126,42 @@ unsafe extern "system" fn TmCapturePaging(output: *mut u8, capacity: usize) -> u
     }
     bytes.len()
 }
-pub(in crate::details) fn sample(p: &mut Paging) {
+const MAX_FRAME_AGE: Duration = Duration::from_secs(5);
+
+pub(in crate::details) fn sample(p: &mut Paging, waiting_since: &mut Option<Instant>) {
     if p.files.as_ref().is_none_or(Vec::is_empty) || crate::publication::request(ENDPOINT).is_err()
     {
+        *waiting_since = None;
         return;
     }
-    p.io = IoStatus::Waiting;
+    let frame = crate::publication::snapshot(ENDPOINT, CAP)
+        .and_then(|(_, bytes)| serde_json::from_slice(&bytes).ok());
+    receive(
+        p,
+        frame,
+        waiting_since,
+        Instant::now(),
+        crate::performance::hotspot::millis(),
+    );
+}
+
+fn receive(
+    p: &mut Paging,
+    frame: Option<Frame>,
+    waiting_since: &mut Option<Instant>,
+    at: Instant,
+    wall: u64,
+) {
     p.service_io = true;
-    if let Some((_, bytes)) = crate::publication::snapshot(ENDPOINT, CAP)
-        && let Ok(frame) = serde_json::from_slice(&bytes)
-    {
-        apply(p, frame, crate::performance::hotspot::millis());
+    if frame.is_some_and(|f| apply(p, f, wall)) {
+        *waiting_since = None;
+    } else {
+        let started = *waiting_since.get_or_insert(at);
+        p.io = if at.saturating_duration_since(started) < MAX_FRAME_AGE {
+            IoStatus::Waiting
+        } else {
+            IoStatus::Unavailable
+        };
     }
 }
 fn valid(r: FileRate) -> bool {
@@ -145,15 +169,18 @@ fn valid(r: FileRate) -> bool {
         .into_iter()
         .all(|v| v.is_finite() && v >= 0.)
 }
-fn apply(p: &mut Paging, f: Frame, now: u64) {
-    if now.checked_sub(f.at).is_none_or(|age| age > 5000) {
-        return;
+fn apply(p: &mut Paging, f: Frame, now: u64) -> bool {
+    if now
+        .checked_sub(f.at)
+        .is_none_or(|age| u128::from(age) > MAX_FRAME_AGE.as_millis())
+    {
+        return false;
     }
     let Some(files) = p.files.as_mut() else {
-        return;
+        return false;
     };
     if f.files.len() != files.len() {
-        return;
+        return false;
     }
     let measured: HashMap<_, _> = f.files.into_iter().collect();
     if measured.len() != files.len()
@@ -163,7 +190,7 @@ fn apply(p: &mut Paging, f: Frame, now: u64) {
                 .is_some_and(|rate| rate.is_none_or(valid))
         })
     {
-        return;
+        return false;
     }
     let known = measured.values().filter(|r| r.is_some()).count();
     let consistent = match f.io {
@@ -172,7 +199,7 @@ fn apply(p: &mut Paging, f: Frame, now: u64) {
         _ => known == 0,
     };
     if !consistent {
-        return;
+        return false;
     }
     for file in files {
         file.rate = measured[&file.path];
@@ -183,7 +210,7 @@ fn apply(p: &mut Paging, f: Frame, now: u64) {
         .interval
         .filter(|v| !v.is_zero() && *v <= crate::performance::paging::MAX_RATE_GAP);
     if f.io != IoStatus::Live {
-        return;
+        return true;
     }
     let issuers: HashMap<_, _> = f
         .issuers
@@ -196,12 +223,55 @@ fn apply(p: &mut Paging, f: Frame, now: u64) {
             .get(&(process.key.pid, process.key.created_at))
             .copied();
     }
+    true
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::performance::paging::PageFile;
+    #[test]
+    fn paging_wait_expires_without_a_valid_frame_and_recovery_preserves_zero() {
+        let at = Instant::now();
+        let wall = 20_000;
+        let path = r"C:\pagefile.sys";
+        let mut since = None;
+        let make_paging = || Paging {
+            files: Some(vec![PageFile {
+                path: path.into(),
+                nt_path: None,
+                disks: None,
+                policy: None,
+                size: 8192,
+                used: 4096,
+                peak: 4096,
+                rate: None,
+            }]),
+            ..Default::default()
+        };
+        let frame = |stamp| Frame {
+            at: stamp,
+            interval: Some(Duration::from_secs(1)),
+            io: IoStatus::Live,
+            files: vec![(path.into(), Some(FileRate::default()))],
+            issuers: vec![],
+        };
+        let mut p = make_paging();
+        receive(&mut p, None, &mut since, at, wall);
+        assert_eq!(p.io, IoStatus::Waiting);
+        let later = at + MAX_FRAME_AGE;
+        receive(&mut p, Some(frame(wall - 5001)), &mut since, later, wall);
+        assert_eq!(p.io, IoStatus::Unavailable);
+        assert!(p.service_io && p.rates().is_none());
+        receive(&mut p, Some(frame(wall)), &mut since, later, wall);
+        assert_eq!(p.io, IoStatus::Live);
+        assert_eq!(p.rates(), Some(FileRate::default()));
+        assert_eq!(since, None);
+        let mut next = make_paging();
+        receive(&mut next, None, &mut since, later, wall);
+        assert_eq!(next.io, IoStatus::Waiting);
+        assert!(next.rates().is_none());
+    }
     #[test]
     fn service_publication_requires_current_file_set_interval_and_process_instance() {
         let path = r"C:\pagefile.sys";
