@@ -47,6 +47,29 @@ fn driver_load_fallback(r: &mut Resource) {
         busy.label = format!("Загрузка · {}", sensor.source);
     }
 }
+/// Total package power over processor sockets. Domain keys such as
+/// `cpu-0-cores-power` are subtotals, not the package, so they stay out.
+fn cpu_package_power(r: &Resource) -> Option<f64> {
+    let mut total: Option<f64> = None;
+    for s in &r.diagnostics.sensors {
+        let mut parts = s.series.key.split('-');
+        let is_package = parts.next() == Some("cpu")
+            && parts
+                .next()
+                .and_then(|v| v.parse::<u8>().ok())
+                .is_some_and(|v| v < 64)
+            && parts.next() == Some("power")
+            && parts.next().is_none();
+        if is_package
+            && s.series.unit == Unit::Watts
+            && let Some(v) = s.series.value.filter(|v| v.is_finite())
+        {
+            total = Some(total.map_or(v, |sum| sum + v));
+        }
+    }
+    total
+}
+
 pub(super) fn extend(
     resources: &mut [Resource],
     drivers: &mut Drivers,
@@ -78,6 +101,18 @@ pub(super) fn extend(
         } else {
             r.diagnostics.get("gpu-temp").and_then(|s| s.series.value)
         };
+        if r.kind == Kind::Cpu {
+            let label = "Потребление процессора";
+            let text = Unit::Watts.format(cpu_package_power(r));
+            if let Some((_, s)) = r.details.iter_mut().find(|(k, _)| k == label) {
+                *s = text;
+            } else if let Some(pos) = r.details.iter().position(|(k, _)| k == "Температура")
+            {
+                r.details.insert(pos, (label.into(), text));
+            } else {
+                r.add(label, text);
+            }
+        }
         if let Some((_, s)) = r.details.iter_mut().find(|(k, _)| k == "Температура") {
             *s = Unit::Celsius.format(v)
         } else {
@@ -147,6 +182,33 @@ mod tests {
                 .iter()
                 .any(|s| s.series.key.starts_with("cpu-"))
         );
+    }
+    #[test]
+    fn cpu_package_power_sums_sockets_but_ignores_domain_subtotals_and_gaps() {
+        let mut cpu = Resource::new("cpu", "", "", Kind::Cpu);
+        assert_eq!(cpu_package_power(&cpu), None);
+        let d = &mut cpu.diagnostics;
+        d.sensor("cpu-0-power", "", Unit::Watts, 95.34, "TM · датчики CPU");
+        d.sensor("cpu-1-power", "", Unit::Watts, 10.2, "TM · датчики CPU");
+        d.sensor(
+            "cpu-0-cores-power",
+            "",
+            Unit::Watts,
+            50.,
+            "TM · датчики CPU",
+        );
+        d.sensor("cpu-0-dram-power", "", Unit::Watts, 5., "TM · датчики CPU");
+        d.sensor("cpu-0-temp", "", Unit::Celsius, 63., "TM · датчики CPU");
+        d.sensor("cpu-64-power", "", Unit::Watts, 999., "TM · датчики CPU");
+        let total = cpu_package_power(&cpu).unwrap();
+        assert!((total - 105.54).abs() < 1e-9, "{total}");
+
+        let mut idle = Resource::new("cpu", "", "", Kind::Cpu);
+        idle.diagnostics
+            .sensor("cpu-0-power", "", Unit::Watts, 0., "TM · датчики CPU");
+        assert_eq!(cpu_package_power(&idle), Some(0.));
+        assert_eq!(Unit::Watts.format(cpu_package_power(&idle)), "0,0 Вт");
+        assert_eq!(Unit::Watts.format(None), "—");
     }
     #[test]
     fn driver_activity_only_replaces_missing_windows_load() {
