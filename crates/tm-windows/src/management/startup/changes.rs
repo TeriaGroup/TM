@@ -134,9 +134,9 @@ fn remove_run(key: &RegKey, subkey: &str, e: &Entry, backup: &Path) -> io::Resul
     match key.get_raw_value(&e.key) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         _ => {
-            return Err(io::Error::other(format!(
-                "Удаление не подтверждено. Копия: {}",
-                backup.display()
+            return Err(io::Error::other(crate::i18n::fmt_tr(
+                "Удаление не подтверждено. Копия: {0}",
+                &[backup.display().to_string()],
             )));
         }
     }

@@ -1,5 +1,6 @@
 use super::{Action, Colors, Page, Shell, consume, glyph, icon_button, rows::QuickFilter};
 use eframe::egui::*;
+use tm_windows::i18n::tr;
 
 impl Shell {
     fn nav_toggle(&mut self, ui: &mut Ui) {
@@ -138,7 +139,7 @@ impl Shell {
                         }
                         let r = if wide {
                             ui.add(
-                                Button::new("Команды")
+                                Button::new(tr("Команды"))
                                     .shortcut_text("Ctrl+K")
                                     .min_size(vec2(104., 32.)),
                             )
@@ -162,21 +163,21 @@ impl Shell {
     pub(super) fn show_help(&mut self, ctx: &Context) {
         let modal=Modal::new(Id::new("tm-keyboard-help")).show(ctx,|ui|{
             ui.set_width((ctx.screen_rect().width()-48.).clamp(1.,530.));
-            ui.heading("Справка");
+            ui.heading(tr("Справка"));
             ScrollArea::vertical().id_salt("tm-help-body").max_height((ctx.screen_rect().height()-115.).max(40.)).show(ui,|ui|{
-                ui.strong("Клавиатура");
+                ui.strong(tr("Клавиатура"));
                 for (keys,line) in [("Ctrl+K","Найти команду, устройство или процесс по имени и PID"),("Ctrl+F","Поиск на текущей странице"),("Ctrl+,","Открыть параметры"),("Alt+1…8","Прежние разделы диспетчера"),("Alt+9","Снимки процессов: зафиксировать A и сравнить с B"),("Alt+← / →","Назад или вперёд"),("F5","Получить свежий снимок, в том числе на паузе"),("Esc","Закрыть диалог или очистить поиск"),("↑ / ↓","Выбор строки; Home / End — начало и конец"),("Enter","Ресурсы выбранного процесса"),("Ctrl+D / Ctrl+C","Закладка / копировать строку")]{ui.horizontal_wrapped(|ui|{tm_fluent::keycap(ui,keys);ui.label(line);});}
-                ui.horizontal_wrapped(|ui|{tm_fluent::keycap(ui,"Ctrl+T");ui.label("Показать выбранный процесс и всех его потомков в «Сведениях»");});
-                ui.label("На границе столбца: ← / → меняют ширину; двойной щелчок подбирает её по содержимому.");
+                ui.horizontal_wrapped(|ui|{tm_fluent::keycap(ui,"Ctrl+T");ui.label(tr("Показать выбранный процесс и всех его потомков в «Сведениях»"));});
+                ui.label(tr("На границе столбца: ← / → меняют ширину; двойной щелчок подбирает её по содержимому."));
                 ui.separator();
-                ui.strong("Поиск в процессах и подробностях");
-                ui.label("Ctrl+Shift+F — сценарии диагностики, сохранённые запросы и справочник полей.");
-                ui.label("Ctrl+Shift+G — сводка по всем экземплярам в текущей выборке.");
-                ui.label("Слова сочетаются через пробел. Кавычки сохраняют фразу, минус исключает совпадение.");
+                ui.strong(tr("Поиск в процессах и подробностях"));
+                ui.label(tr("Ctrl+Shift+F — сценарии диагностики, сохранённые запросы и справочник полей."));
+                ui.label(tr("Ctrl+Shift+G — сводка по всем экземплярам в текущей выборке."));
+                ui.label(tr("Слова сочетаются через пробел. Кавычки сохраняют фразу, минус исключает совпадение."));
                 ui.monospace(r#"name:"Steam Client" -name:helper"#);
-                ui.label("pid:, parent: и session: — точное число. name:, path:, user:, publisher: и engine: — часть текста.");
-                ui.label("type:app, type:background, type:windows; state:eco и state:readonly.");
-                ui.label("Пороги: cpu>5 и gpu<80 — проценты; ram>512 — МиБ; disk>1 и net>1 — МиБ/с. Нет замера — нет совпадения.");
+                ui.label(tr("pid:, parent: и session: — точное число. name:, path:, user:, publisher: и engine: — часть текста."));
+                ui.label(tr("type:app, type:background, type:windows; state:eco и state:readonly."));
+                ui.label(tr("Пороги: cpu>5 и gpu<80 — проценты; ram>512 — МиБ; disk>1 и net>1 — МиБ/с. Нет замера — нет совпадения."));
             });
             ui.button("Закрыть").clicked()
         });
@@ -300,7 +301,7 @@ impl Shell {
                         self.library.begin(ui.ctx());
                         ui.close();
                     }
-                    ui.strong("Быстрые фильтры");
+                    ui.strong(tr("Быстрые фильтры"));
                     for f in QuickFilter::ALL {
                         if ui.selectable_label(f == state.filter, f.title()).clicked() {
                             state.set_filter(f);

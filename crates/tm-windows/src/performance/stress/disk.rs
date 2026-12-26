@@ -32,7 +32,12 @@ impl Disk {
             .share_mode(0)
             .custom_flags(FILE_FLAG_DELETE_ON_CLOSE | FILE_FLAG_NO_BUFFERING)
             .open(&path)
-            .map_err(|e| format!("Создание временного файла {}: {e}", path.display()))?;
+            .map_err(|e| {
+                crate::i18n::fmt_tr(
+                    "Создание временного файла {0}: {1}",
+                    &[path.display().to_string(), e.to_string()],
+                )
+            })?;
         let mut disk = Self {
             file,
             random,
@@ -54,11 +59,11 @@ impl Disk {
             disk.stamp(offset, BLOCK);
             disk.file
                 .write_all(&disk.expected.0)
-                .map_err(|e| format!("Подготовка файла: {e}"))?;
+                .map_err(|e| crate::i18n::fmt_tr("Подготовка файла: {0}", &[e.to_string()]))?;
         }
-        disk.file
-            .sync_data()
-            .map_err(|e| format!("Сброс тестового файла на диск: {e}"))?;
+        disk.file.sync_data().map_err(|e| {
+            crate::i18n::fmt_tr("Сброс тестового файла на диск: {0}", &[e.to_string()])
+        })?;
         Ok(disk)
     }
     fn stamp(&mut self, offset: usize, len: usize) {
@@ -72,11 +77,17 @@ impl Disk {
         self.file
             .seek(SeekFrom::Start(offset as u64))
             .and_then(|_| self.file.read_exact(&mut self.data.0[..len]))
-            .map_err(|e| format!("Чтение временного файла по смещению {offset}: {e}"))?;
+            .map_err(|e| {
+                crate::i18n::fmt_tr(
+                    "Чтение временного файла по смещению {0}: {1}",
+                    &[offset.to_string(), e.to_string()],
+                )
+            })?;
         self.stamp(offset, len);
         if self.data.0[..len] != self.expected.0[..len] {
-            return Err(format!(
-                "Содержимое временного файла изменилось по смещению {offset}."
+            return Err(crate::i18n::fmt_tr(
+                "Содержимое временного файла изменилось по смещению {0}.",
+                &[offset.to_string()],
             ));
         }
         // A full-period permutation of the power-of-two page count, QD1.

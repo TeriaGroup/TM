@@ -189,11 +189,11 @@ pub(super) fn with_window<T>(
                     }
                 }
             })
-            .map_err(|e| format!("Поток окна сцены: {e}"))?;
+            .map_err(|e| crate::i18n::fmt_tr("Поток окна сцены: {0}", &[e.to_string()]))?;
         let (frame, surface) = rx
             .recv()
             .map_err(|e| e.to_string())?
-            .map_err(|e| format!("Создание окна сцены: {e}"))?;
+            .map_err(|e| crate::i18n::fmt_tr("Создание окна сцены: {0}", &[e.to_string()]))?;
         let window = Window {
             frame: frame as HWND,
             surface: surface as HWND,

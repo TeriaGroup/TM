@@ -25,8 +25,9 @@ pub fn open_settings() -> std::io::Result<()> {
     if result > 32 {
         Ok(())
     } else {
-        Err(std::io::Error::other(format!(
-            "Не удалось открыть параметры автозагрузки (код {result})."
+        Err(std::io::Error::other(crate::i18n::fmt_tr(
+            "Не удалось открыть параметры автозагрузки (код {0}).",
+            &[result.to_string()],
         )))
     }
 }
@@ -342,7 +343,10 @@ pub fn inventory() -> Inventory {
     if let Err(e) = packaged::append(&mut rows)
         && e.kind() != io::ErrorKind::NotFound
     {
-        issues.push(format!("Пакеты приложений: {e}"));
+        issues.push(crate::i18n::fmt_tr(
+            "Пакеты приложений: {0}",
+            &[e.to_string()],
+        ));
     }
     for row in &mut rows {
         row.target = Target::read(&row.command, row.source);

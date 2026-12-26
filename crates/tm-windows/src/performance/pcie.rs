@@ -51,7 +51,10 @@ impl Pcie {
         );
         if let Some(g) = self.current.generation {
             let rate = ["2,5", "5", "8", "16", "32", "64", "128"][g as usize - 1];
-            r.add("Скорость на линию", format!("{rate} ГТ/с"));
+            r.add(
+                "Скорость на линию",
+                crate::i18n::localize_units(format!("{rate} ГТ/с")),
+            );
         }
         if let Some(max) = self.maximum.label() {
             r.add("Максимум устройства", max);

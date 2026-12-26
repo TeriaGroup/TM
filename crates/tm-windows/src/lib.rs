@@ -1,6 +1,7 @@
 //! Windows process enumeration, point-in-time counters and process control.
 
 pub mod details;
+pub mod i18n;
 pub mod installation;
 pub mod management;
 pub mod performance;

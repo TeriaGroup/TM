@@ -169,12 +169,12 @@ def main():
         msi=stage/"TM-x64.msi"; setup=stage/"TM-Setup.exe"; manifest=ROOT/"packaging"
         # Keep the notice editable as UTF-8; Windows RichEdit reads the RTF's declared code page.
         notice=stage/"notice.rtf"
-        notice.write_bytes((manifest/"notice.ru.rtf.in").read_text(encoding="utf-8").encode("cp1251"))
+        notice.write_bytes((manifest/"notice.en.rtf.in").read_text(encoding="utf-8").encode("cp1252"))
         run(wx,"build",manifest/"product.wxs",stage/"payload.wxs","-arch","x64","-d","Version="+VERSION,"-d","Stage="+str(stage),
             "-d","MenuGuard="+str(release/"tm_menu_guard.dll"),"-o",msi,"-intermediateFolder",stage/"msi-obj",cwd=stage)
         run(wx,"build",manifest/"bundle.wxs",*ext,"-arch","x64","-d","Version="+VERSION,"-d","Msi="+str(msi),"-d","Driver="+str(CACHE/"PawnIO_setup.exe"),
             "-d","SetupTheme="+str(manifest/"setup-theme.xml"),
-            "-d","Notice="+str(notice),"-d","SetupStrings="+str(manifest/"setup.ru.wxl"),"-o",setup,"-intermediateFolder",stage/"bundle-obj",cwd=stage)
+            "-d","Notice="+str(notice),"-d","SetupStrings="+str(manifest/"setup.en.wxl"),"-o",setup,"-intermediateFolder",stage/"bundle-obj",cwd=stage)
         # The release directory doubles as the unpacked user-mode build on the developer machine.
         for sub in ["sensors","licenses","setup"]:shutil.copytree(stage/sub,release/sub,dirs_exist_ok=True)
         shutil.copy2(setup,out)

@@ -8,6 +8,7 @@ use std::{
 };
 use tm_core::ProcessKey;
 use tm_windows::details::cpu_load::{self, Measurement};
+use tm_windows::i18n::tr;
 
 type Sample = Result<Measurement, String>;
 struct Pending {
@@ -85,13 +86,13 @@ impl CpuView {
     pub(super) fn show(&mut self, ui: &mut Ui, height: f32) {
         self.update(ui.ctx());
         ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut self.software, false, "Логические ЦП");
-            ui.selectable_value(&mut self.software, true, "Потоки приложения");
+            ui.selectable_value(&mut self.software, false, tr("Логические ЦП"));
+            ui.selectable_value(&mut self.software, true, tr("Потоки приложения"));
         });
         let Some((_, result)) = &self.result else {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label("Измеряем загрузку потоков…");
+                ui.label(tr("Измеряем загрузку потоков…"));
             });
             return;
         };
@@ -113,7 +114,7 @@ impl CpuView {
         if !self.software {
             match &sample.processors {
                 Ok(cpus) => {
-                    ui.weak("Доля времени каждого ЦП, которую заняло приложение. Прочерк — нет полного замера.");
+                    ui.weak(tr("Доля времени каждого ЦП, которую заняло приложение. Прочерк — нет полного замера."));
                     scroll.show_rows(ui, row_height, cpus.len(), |ui, range| {
                         for i in range {
                             load_row(ui, format!("ЦП {i}"), cpus[i], row_height);
@@ -123,11 +124,13 @@ impl CpuView {
                 }
                 Err(e) => {
                     ui.label(e);
-                    ui.strong("Потоки приложения");
+                    ui.strong(tr("Потоки приложения"));
                 }
             }
         }
-        ui.weak("Загрузка потоков, работавших или ожидавших в конце замера, по убыванию.");
+        ui.weak(tr(
+            "Загрузка потоков, работавших или ожидавших в конце замера, по убыванию.",
+        ));
         scroll.show_rows(ui, row_height, sample.threads.len(), |ui, range| {
             for t in &sample.threads[range] {
                 load_row(

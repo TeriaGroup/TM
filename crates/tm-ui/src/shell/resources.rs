@@ -1,3 +1,4 @@
+use tm_windows::i18n::{fmt_tr, tr};
 mod cpu;
 use super::rows::{Field, Listing, Usage, cell};
 use crate::management::format_bytes;
@@ -127,9 +128,14 @@ fn coverage(u: &Usage) -> Option<String> {
         return None;
     }
     let [load, vram, shared] = u.graphics.gpu.reporting_processes;
-    Some(format!(
-        "Процессов в группе: {}. Замер GPU есть у {load}, выделенной памяти — у {vram}, общей — у {shared}.",
-        u.members
+    Some(fmt_tr(
+        "Процессов в группе: {0}. Замер GPU есть у {1}, выделенной памяти — у {2}, общей — у {3}.",
+        &[
+            u.members.to_string(),
+            load.to_string(),
+            vram.to_string(),
+            shared.to_string(),
+        ],
     ))
 }
 fn charge(n: Option<u64>, capacity: Option<u64>) -> String {
@@ -140,7 +146,10 @@ fn charge(n: Option<u64>, capacity: Option<u64>) -> String {
     };
     let cap_text = format_bytes(cap as f64);
     if n > cap {
-        return format!("{bytes} по процессам · ёмкость {cap_text}");
+        return fmt_tr(
+            "{0} по процессам · ёмкость {1}",
+            &[bytes.clone(), cap_text.clone()],
+        );
     }
     let pct = 100. * n as f64 / cap as f64;
     let pct = if n > 0 && pct < 0.1 {
@@ -148,40 +157,46 @@ fn charge(n: Option<u64>, capacity: Option<u64>) -> String {
     } else {
         format!("{pct:.1}").replace('.', ",")
     };
-    format!("{bytes} из {cap_text} ({pct} %)")
+    fmt_tr("{0} из {1} ({2} %)", &[bytes, cap_text, pct])
 }
 fn device_lines(d: &DeviceUsage) -> Vec<String> {
     let mut lines = vec![
         d.busiest().map_or_else(
-            || "Загрузка: —".into(),
+            || tr("Загрузка: —").into(),
             |(_, e)| {
                 if e.percent > 0. {
-                    format!("Загрузка: {} · {}", gpu_pct(e.percent.into()), e.name)
+                    fmt_tr(
+                        "Загрузка: {0} · {1}",
+                        &[gpu_pct(e.percent.into()), e.name.to_string()],
+                    )
                 } else {
-                    "Загрузка: 0 %".into()
+                    tr("Загрузка: 0 %").into()
                 }
             },
         ),
-        format!(
-            "Выделенная память: {}",
-            charge(d.dedicated, d.info.dedicated_capacity)
+        fmt_tr(
+            "Выделенная память: {0}",
+            &[charge(d.dedicated, d.info.dedicated_capacity)],
         ),
-        format!("Общая память: {}", charge(d.shared, d.info.shared_capacity)),
+        fmt_tr(
+            "Общая память: {0}",
+            &[charge(d.shared, d.info.shared_capacity)],
+        ),
     ];
-    lines.push(format!(
-        "Источник выделенной памяти: {}",
-        d.memory_source.label()
+    lines.push(fmt_tr(
+        "Источник выделенной памяти: {0}",
+        &[d.memory_source.label().to_string()],
     ));
     if (d.corrected || d.rejected)
         && let Some(raw) = d.pdh_dedicated
     {
-        lines.push(format!(
-            "Для сравнения: исходный счётчик Windows (PDH) сообщил {}.",
-            format_bytes(raw as f64)
+        lines.push(fmt_tr(
+            "Для сравнения: исходный счётчик Windows (PDH) сообщил {0}.",
+            &[format_bytes(raw as f64)],
         ));
     }
     if d.rejected {
-        lines.push("Неподтверждённое значение выше объёма карты или общего занятого объёма не включено в итог.".into());
+        lines.push(tr("Неподтверждённое значение выше объёма карты или общего занятого объёма не включено в итог.").into());
     }
     lines
 }
@@ -191,10 +206,14 @@ fn engine_lines(d: &DeviceUsage) -> Vec<String> {
     engines
         .into_iter()
         .map(|((phys, i), e)| {
-            format!(
-                "{} · узел {phys}:{i}   {}",
-                e.name,
-                gpu_pct(e.percent.into())
+            fmt_tr(
+                "{0} · узел {1}:{2}   {3}",
+                &[
+                    e.name.to_string(),
+                    phys.to_string(),
+                    i.to_string(),
+                    gpu_pct(e.percent.into()),
+                ],
             )
         })
         .collect()
@@ -202,7 +221,10 @@ fn engine_lines(d: &DeviceUsage) -> Vec<String> {
 fn report(r: &Record, u: &Usage) -> String {
     let mut lines = vec![
         r.display_name.clone(),
-        format!("PID {} · процессов в выборке: {}", r.key.pid, u.members),
+        fmt_tr(
+            "PID {0} · процессов в выборке: {1}",
+            &[r.key.pid.to_string(), u.members.to_string()],
+        ),
     ];
     lines.extend(
         METRICS
@@ -249,7 +271,7 @@ pub(super) fn inspector(
     let mut close = false;
     let popup = egui::Modal::new(egui::Id::new("app-resources-inspector")).show(ui.ctx(), |ui| {
         ui.set_width((ui.ctx().screen_rect().width() - 68.).clamp(195., 565.));
-        ui.heading("Ресурсы приложения");
+        ui.heading(tr("Ресурсы приложения"));
         if let Some((index, r)) = found {
             ui.add(
                 egui::Label::new(crate::appearance::section(ui, &r.display_name, 17.)).truncate(),
@@ -258,8 +280,16 @@ pub(super) fn inspector(
             let group = listing.families.get(&index);
             if let Some(g) = group {
                 ui.horizontal_wrapped(|ui| {
-                    ui.selectable_value(&mut family, true, format!("Группа · {}", g.members));
-                    ui.selectable_value(&mut family, false, format!("Только PID {}", r.key.pid));
+                    ui.selectable_value(
+                        &mut family,
+                        true,
+                        fmt_tr("Группа · {0}", &[g.members.to_string()]),
+                    );
+                    ui.selectable_value(
+                        &mut family,
+                        false,
+                        fmt_tr("Только PID {0}", &[r.key.pid.to_string()]),
+                    );
                 });
             } else {
                 ui.weak(format!("{} · PID {}", r.name, r.key.pid));
@@ -284,7 +314,7 @@ pub(super) fn inspector(
             ui.separator();
             ui.horizontal_wrapped(|ui| {
                 ui.selectable_value(&mut cpu.open, false, "Обзор");
-                ui.selectable_value(&mut cpu.open, true, "Потоки ЦП");
+                ui.selectable_value(&mut cpu.open, true, tr("Потоки ЦП"));
             });
             let height = (ui.ctx().screen_rect().height() - 248.).max(76.);
             if cpu.open {
@@ -311,7 +341,7 @@ pub(super) fn inspector(
             });
         } else {
             cpu.reset();
-            ui.label("Этого экземпляра процесса больше нет в списке.");
+            ui.label(tr("Этого экземпляра процесса больше нет в списке."));
             close = ui.button("Закрыть").clicked();
         }
     });
@@ -327,10 +357,12 @@ fn readings(ui: &mut Ui, r: &Record, u: &Usage, filtered: bool) {
         ui.label(READ_ONLY);
     }
     if r.key.pid == 0 {
-        ui.label("Бездействие системы — время, когда логические процессоры свободны. Это не нагрузка приложения.");
+        ui.label(tr("Бездействие системы — время, когда логические процессоры свободны. Это не нагрузка приложения."));
     }
     if filtered && u.members > 1 {
-        ui.weak("В состав группы входят только процессы, прошедшие фильтры.");
+        ui.weak(tr(
+            "В состав группы входят только процессы, прошедшие фильтры.",
+        ));
     }
     egui::Grid::new(("app-resources", r.key))
         .num_columns(2)
@@ -347,11 +379,11 @@ fn readings(ui: &mut Ui, r: &Record, u: &Usage, filtered: bool) {
     if !r.activity.network_trace && u.value(Field::Network).is_none() {
         ui.label(RichText::new(NO_NETWORK).small().weak());
     }
-    egui::CollapsingHeader::new("Чтение, запись и операции диска").id_salt(("process-io",r.key)).show(ui,|ui|{
+    egui::CollapsingHeader::new(tr("Чтение, запись и операции диска")).id_salt(("process-io",r.key)).show(ui,|ui|{
         egui::Grid::new(("process-io-grid",r.key)).num_columns(2).max_col_width((ui.available_width()*0.5-8.).max(40.)).show(ui,|ui|{
             for &f in IO_METRICS{ui.weak(f.title());ui.label(cell(f,r,u,false));ui.end_row();}
         });
-        ui.weak("I/O — обмен, запрошенный процессом. Он включает кэш, сеть и устройства; физические чтения и записи диска измеряются отдельно.");
+        ui.weak(tr("I/O — обмен, запрошенный процессом. Он включает кэш, сеть и устройства; физические чтения и записи диска измеряются отдельно."));
     });
     if METRICS
         .iter()
@@ -366,11 +398,11 @@ fn readings(ui: &mut Ui, r: &Record, u: &Usage, filtered: bool) {
     ui.add_space(8.);
     ui.label(crate::appearance::section(
         ui,
-        "Видеокарты и ускорители",
+        tr("Видеокарты и ускорители"),
         17.,
     ));
     if u.graphics.devices.is_empty() {
-        ui.label("Windows не вернула графические показатели для этой строки. Прочерк не означает нулевую нагрузку.");
+        ui.label(tr("Windows не вернула графические показатели для этой строки. Прочерк не означает нулевую нагрузку."));
     }
     for d in u.graphics.devices.values() {
         ui.separator();
@@ -379,7 +411,7 @@ fn readings(ui: &mut Ui, r: &Record, u: &Usage, filtered: bool) {
             ui.label(line);
         }
         if !d.engines.is_empty() {
-            egui::CollapsingHeader::new(format!("Движки ({})", d.engines.len()))
+            egui::CollapsingHeader::new(fmt_tr("Движки ({0})", &[d.engines.len().to_string()]))
                 .id_salt((r.key, d.info.slot))
                 .show(ui, |ui| {
                     for line in engine_lines(d) {

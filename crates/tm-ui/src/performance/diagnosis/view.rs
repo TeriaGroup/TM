@@ -1,5 +1,6 @@
 use super::*;
 use eframe::egui::{self, Ui};
+use tm_windows::i18n::{fmt_tr, tr};
 use tm_windows::performance::Unit;
 
 #[derive(Default)]
@@ -13,18 +14,18 @@ impl View {
     pub fn show(&mut self, ui: &mut Ui, source: &Shared, hotkey: bool) {
         // Do not hold the sampler lock while drawing, copying or saving to disk.
         let book = source.lock().unwrap().clone();
-        ui.heading("Диагностика памяти");
+        ui.heading(tr("Диагностика памяти"));
         if let Some(reason) = book.pressure(Instant::now()) {
             ui.strong(reason);
         }
-        ui.weak("Живые данные сборщика. Предупреждение появляется после 10 секунд непрерывного дефицита.");
+        ui.weak(tr("Живые данные сборщика. Предупреждение появляется после 10 секунд непрерывного дефицита."));
         self.journal(ui, &book);
         ui.separator();
-        ui.heading("Куда ушла память?");
+        ui.heading(tr("Куда ушла память?"));
         if let Some((span, rows)) = book.apps.compare() {
-            ui.label(format!("Изменение за {} с · группировка по имени файла, порядок по приросту выделенной памяти.",span.as_secs()));
+            ui.label(fmt_tr("Изменение за {0} с · группировка по имени файла, порядок по приросту выделенной памяти.", &[span.as_secs().to_string()]));
             if rows.is_empty() {
-                ui.weak("Потребление памяти не изменилось.");
+                ui.weak(tr("Потребление памяти не изменилось."));
             }
             let signed = |n: Option<i128>| {
                 n.map_or_else(
@@ -61,7 +62,7 @@ impl View {
             table
                 .header(line, |mut h| {
                     h.col(|ui| {
-                        ui.strong("Приложение");
+                        ui.strong(tr("Приложение"));
                     });
                     if wide {
                         for text in ["Выделено", "В ОЗУ", "Новых процессов"]
@@ -88,11 +89,14 @@ impl View {
                                     ui.add(egui::Label::new(&r.name).truncate())
                                         .on_hover_text(&r.name);
                                     if !wide {
-                                        ui.small(format!(
-                                            "Выделено: {} · В ОЗУ: {}",
-                                            values[0], values[1]
+                                        ui.small(fmt_tr(
+                                            "Выделено: {0} · В ОЗУ: {1}",
+                                            &[values[0].clone(), values[1].clone()],
                                         ));
-                                        ui.small(format!("Новых процессов: {}", values[2]));
+                                        ui.small(fmt_tr(
+                                            "Новых процессов: {0}",
+                                            &[values[2].clone()],
+                                        ));
                                     }
                                 });
                             });
@@ -107,15 +111,15 @@ impl View {
                     )
                 });
         } else {
-            ui.weak("Нужны два снимка процессов. Для полного сравнения оставьте сбор включённым на пять минут.");
+            ui.weak(tr("Нужны два снимка процессов. Для полного сравнения оставьте сбор включённым на пять минут."));
         }
         ui.separator();
         self.episodes(ui, &book, source, hotkey);
     }
     fn journal(&mut self, ui: &mut Ui, book: &Recorder) {
-        ui.heading("Журнал подкачки");
+        ui.heading(tr("Журнал подкачки"));
         let Some(last) = book.journal.back() else {
-            ui.weak("Ожидание первого замера.");
+            ui.weak(tr("Ожидание первого замера."));
             return;
         };
         let end = book.last.unwrap_or(last.at);
@@ -137,7 +141,7 @@ impl View {
         ui.horizontal_wrapped(|ui| {
             ui.colored_label(ui.visuals().hyperlink_color, "Чтение");
             ui.colored_label(ui.visuals().warn_fg_color, "Запись");
-            ui.weak("Последние 60 с · выберите пик на графике");
+            ui.weak(tr("Последние 60 с · выберите пик на графике"));
         });
         let mut chosen =
             super::super::sample_plot::show(ui, &rows, [-60., 0.], 10., Some(rows[index].0), |v| {
@@ -145,18 +149,18 @@ impl View {
             });
         ui.horizontal_wrapped(|ui| {
             if ui
-                .add_enabled(index > 0, egui::Button::new("Предыдущий"))
+                .add_enabled(index > 0, egui::Button::new(tr("Предыдущий")))
                 .clicked()
             {
                 chosen = Some(index - 1);
             }
             if ui
-                .add_enabled(index + 1 < rows.len(), egui::Button::new("Следующий"))
+                .add_enabled(index + 1 < rows.len(), egui::Button::new(tr("Следующий")))
                 .clicked()
             {
                 chosen = Some(index + 1);
             }
-            if ui.button("Наибольший обмен").clicked()
+            if ui.button(tr("Наибольший обмен")).clicked()
                 && let Some((i, _)) = book
                     .journal
                     .iter()
@@ -166,7 +170,7 @@ impl View {
             {
                 chosen = Some(i);
             }
-            if ui.button("Последний").clicked() {
+            if ui.button(tr("Последний")).clicked() {
                 self.interval = None;
                 chosen = None;
             }
@@ -178,13 +182,27 @@ impl View {
             .interval
             .and_then(|at| book.journal.iter().find(|p| p.at == at))
             .unwrap_or(last);
-        ui.label(format!(
-            "За {:.1} с до последнего снимка · {}",
-            -age(v.at),
-            v.duration.map_or_else(
-                || "длительность замера неизвестна".into(),
-                |d| format!("интервал {:.2} с", d.as_secs_f64())
-            )
+        ui.label(fmt_tr(
+            "За {0} с до последнего снимка · {1}",
+            &[
+                format!("{:.1}", -age(v.at)),
+                v.duration.map_or_else(
+                    || tr("длительность замера неизвестна").to_string(),
+                    |d| {
+                        fmt_tr(
+                            "интервал {0} с",
+                            &[format!("{:.2}", d.as_secs_f64()).replace(
+                                '.',
+                                if tm_windows::i18n::current() == tm_windows::i18n::Lang::Ru {
+                                    ","
+                                } else {
+                                    "."
+                                },
+                            )],
+                        )
+                    },
+                ),
+            ],
         ));
         let Some(total) = v.total else {
             ui.weak(match v.status {
@@ -205,16 +223,18 @@ impl View {
                     )
                 })
             };
-            format!("чтение {}, запись {}", cell(r.read), cell(r.write))
+            fmt_tr("чтение {0}, запись {1}", &[cell(r.read), cell(r.write)])
         };
-        ui.strong(format!("Всего: {}", traffic(total)));
+        ui.strong(fmt_tr("Всего: {0}", &[traffic(total)]));
         for (who, r) in &v.issuers {
             ui.label(format!("{who}: {}", traffic(*r)));
         }
-        ui.weak("Указан инициатор операции. System может записывать страницы других процессов.");
+        ui.weak(tr(
+            "Указан инициатор операции. System может записывать страницы других процессов.",
+        ));
     }
     fn episodes(&mut self, ui: &mut Ui, book: &Recorder, source: &Shared, hotkey: bool) {
-        ui.heading("Эпизод «Компьютер тормозит»");
+        ui.heading(tr("Эпизод «Компьютер тормозит»"));
         ui.label(if hotkey {"Ctrl+Alt+F9 работает и вне окна TM. Записываются 15 секунд до и после нажатия."}else{"Записываются 15 секунд до и после нажатия. Системное сочетание Ctrl+Alt+F9 недоступно; используйте кнопку."});
         let now = Instant::now();
         let active = book
@@ -236,7 +256,7 @@ impl View {
             ui.ctx().request_repaint();
             self.episode = None;
         }
-        ui.weak("Эпизод сохраняется автоматически в %LOCALAPPDATA%\\TM-TaskManager\\Episodes. В окне остаются последние восемь записей.");
+        ui.weak(tr("Эпизод сохраняется автоматически в %LOCALAPPDATA%\\TM-TaskManager\\Episodes. В окне остаются последние восемь записей."));
         let Some(latest) = book.episodes.front() else {
             return;
         };
@@ -256,11 +276,11 @@ impl View {
         if let Some(result) = &e.saved {
             match result {
                 Ok(path) => {
-                    ui.label(format!("Сохранено: {}", path.display()));
+                    ui.label(fmt_tr("Сохранено: {0}", &[path.display().to_string()]));
                 }
                 Err(err) => {
-                    ui.label(format!("Эпизод не сохранён: {err}"));
-                    if !e.points.is_empty() && ui.button("Повторить сохранение").clicked()
+                    ui.label(fmt_tr("Эпизод не сохранён: {0}", &[err.to_string()]));
+                    if !e.points.is_empty() && ui.button(tr("Повторить сохранение")).clicked()
                     {
                         super::save_episode(source, e.mark);
                     }
@@ -347,7 +367,7 @@ impl View {
             }
         });
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Копировать TSV").clicked() {
+            if ui.button(tr("Копировать TSV")).clicked() {
                 ui.ctx().copy_text(e.report());
             }
         });

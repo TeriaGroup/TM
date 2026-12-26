@@ -5,6 +5,7 @@ use super::{
 };
 use crate::dialogs::FileCommand;
 use eframe::egui::{self, Key, Modifiers, RichText, Ui};
+use tm_windows::i18n::{fmt_tr, tr};
 use tm_windows::{details::Record, management::startup::Entry};
 mod layout;
 
@@ -80,12 +81,12 @@ impl Filters {
             egui::ComboBox::from_id_salt("startup-source")
                 .selected_text(self.source.unwrap_or("Все источники"))
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.source, None, "Все источники");
+                    ui.selectable_value(&mut self.source, None, tr("Все источники"));
                     for v in ["Реестр", "Папки", "Пакеты"] {
                         ui.selectable_value(&mut self.source, Some(v), v);
                     }
                 });
-            ui.checkbox(&mut self.personal, "Только мои записи")
+            ui.checkbox(&mut self.personal, tr("Только мои записи"))
                 .on_hover_text("Пользовательский Run и личная папка автозагрузки");
         });
     }
@@ -208,20 +209,20 @@ impl Management {
         ui.horizontal_wrapped(|ui|{
                 if ui.add_enabled(!busy&&action.is_some(),egui::Button::new(toggle_label(selected)).min_size(egui::vec2(134.,30.)))
                     .on_hover_text("Меняет запуск при следующем входе. Работающее приложение не закрывается.").on_disabled_hover_text("Выберите запись с доступным состоянием.").clicked() && let Some(action)=action{self.run(action);}
-                if ui.add_enabled(!busy&&selected.is_some_and(Entry::removable),egui::Button::new("Убрать запись…"))
+                if ui.add_enabled(!busy&&selected.is_some_and(Entry::removable),egui::Button::new(tr("Убрать запись…")))
                     .on_hover_text("Сохранить резервную копию и убрать личную регистрацию. Приложение останется установленным.").on_disabled_hover_text("Можно убрать личную запись реестра или ярлык из личной папки. Другие записи можно отключить.").clicked()
                     && let Some(e)=selected {self.confirm=Some(Action::Remove(e.clone()));}
                 self.refresh_button(ui,Kind::Startup);
-                 if ui.add_enabled(!busy,egui::Button::new("Параметры Windows")).clicked(){self.run(Action::StartupSettings);}
-                if ui.button("Резервные копии").on_hover_text("Открыть папку сохранённых регистраций и ярлыков в проводнике.").clicked(){self.file_command=Some(FileCommand::StartupBackups);}
+                 if ui.add_enabled(!busy,egui::Button::new(tr("Параметры Windows"))).clicked(){self.run(Action::StartupSettings);}
+                if ui.button(tr("Резервные копии")).on_hover_text("Открыть папку сохранённых регистраций и ярлыков в проводнике.").clicked(){self.file_command=Some(FileCommand::StartupBackups);}
             });
     }
     fn startup_feedback(&mut self, ui: &mut Ui, count: usize, active_filter: bool, busy: bool) {
         ui.horizontal_wrapped(|ui|{
-                ui.label(RichText::new(format!("Показано {count} из {}",self.startup_rows.len())).small());
-                if let Some(ms)=self.bios_ms {ui.weak(format!("Последнее время BIOS: {:.1} с",f64::from(ms)/1000.).replace('.',",")).on_hover_text("Время инициализации оборудования прошивкой. Программы автозагрузки выполняются позже.");}
-                if active_filter && ui.button("Сбросить фильтры").clicked(){self.startup_filter=Default::default();self.clear_search=true;}
-                if self.busy==Some(Kind::Startup){ui.label("Windows выполняет команду…");}
+                ui.label(RichText::new(fmt_tr("Показано {0} из {1}", &[count.to_string(), self.startup_rows.len().to_string()])).small());
+                if let Some(ms)=self.bios_ms {ui.weak(fmt_tr("Последнее время BIOS: {0} с", &[format!("{:.1}", f64::from(ms)/1000.).replace('.', if tm_windows::i18n::current() == tm_windows::i18n::Lang::Ru { "," } else { "." })])).on_hover_text(tr("Время инициализации оборудования прошивкой. Программы автозагрузки выполняются позже."));}
+                if active_filter && ui.button(tr("Сбросить фильтры")).clicked(){self.startup_filter=Default::default();self.clear_search=true;}
+                if self.busy==Some(Kind::Startup){ui.label(tr("Windows выполняет команду…"));}
             });
         let mut next = None;
         let mut dismiss = false;
@@ -230,13 +231,13 @@ impl Management {
                 ui.label(&note.message);
                 if let Some(undo) = &note.undo
                     && ui
-                        .add_enabled(!busy, egui::Button::new("Отменить изменение"))
+                        .add_enabled(!busy, egui::Button::new(tr("Отменить изменение")))
                         .clicked()
                 {
                     next = Some(undo.clone());
                 }
                 if let Some(p) = &note.backup
-                    && ui.button("Показать копию").clicked()
+                    && ui.button(tr("Показать копию")).clicked()
                 {
                     self.file_command = Some(FileCommand::Reveal(p.display().to_string()));
                 }
@@ -250,9 +251,9 @@ impl Management {
             self.run(cmd);
         }
         if !self.startup_issues.is_empty() {
-            egui::CollapsingHeader::new(format!(
-                "Недоступные источники: {}",
-                self.startup_issues.len()
+            egui::CollapsingHeader::new(fmt_tr(
+                "Недоступные источники: {0}",
+                &[self.startup_issues.len().to_string()],
             ))
             .id_salt("startup-issues")
             .show(ui, |ui| {
@@ -285,11 +286,11 @@ impl Management {
                 action = toggle(e);
                 ui.close();
             }
-            if ui.button("Копировать команду").clicked() {
+            if ui.button(tr("Копировать команду")).clicked() {
                 ui.ctx().copy_text(e.command.clone());
                 ui.close();
             }
-            if ui.button("Копировать сведения").clicked() {
+            if ui.button(tr("Копировать сведения")).clicked() {
                 ui.ctx().copy_text(e.summary());
                 ui.close();
             }
@@ -297,7 +298,7 @@ impl Management {
                 && ui
                     .add_enabled(
                         e.target.present != Some(false),
-                        egui::Button::new("Расположение файла"),
+                        egui::Button::new(tr("Расположение файла")),
                     )
                     .clicked()
             {
@@ -305,7 +306,10 @@ impl Management {
                 ui.close();
             }
             if ui
-                .add_enabled(e.removable() && !busy, egui::Button::new("Убрать запись…"))
+                .add_enabled(
+                    e.removable() && !busy,
+                    egui::Button::new(tr("Убрать запись…")),
+                )
                 .clicked()
             {
                 remove = Some(e.clone());
@@ -371,25 +375,29 @@ impl Management {
             .find(|r| self.startup.as_ref().is_some_and(|s| s.same_key(&r.key)))
             .map(|r| &r.key)
         else {
-            ui.weak("Нажмите на состояние в строке, чтобы изменить запуск при входе. Выберите имя для сведений и работающих процессов.");
+            ui.weak(tr("Нажмите на состояние в строке, чтобы изменить запуск при входе. Выберите имя для сведений и работающих процессов."));
             return;
         };
         ui.separator();
         ui.heading(&e.name);
         ui.label(format!("{} · {}", e.origin(), e.state_label()));
         if e.policy {
-            ui.label("Состояние установлено политикой Windows.");
+            ui.label(tr("Состояние установлено политикой Windows."));
         } else if e.uses_windows_settings() {
-            ui.label("Запуск этой пакетной задачи меняется в параметрах Windows.");
+            ui.label(tr(
+                "Запуск этой пакетной задачи меняется в параметрах Windows.",
+            ));
         }
         if let Some(at) = &e.disabled_at {
-            ui.label(format!("Отключено: {at}"));
+            ui.label(fmt_tr("Отключено: {0}", &[at.clone()]));
         }
         if let Some(i) = e.impact {
-            ui.label(format!(
-                "При входе: ЦП {:.0} мс · диск {}",
-                i.cpu_us as f64 / 1000.,
-                table::bytes(i.disk_bytes as f64)
+            ui.label(fmt_tr(
+                "При входе: ЦП {0} мс · диск {1}",
+                &[
+                    format!("{:.0}", i.cpu_us as f64 / 1000.),
+                    table::bytes(i.disk_bytes as f64),
+                ],
             ));
         }
         ui.add_space(4.);
@@ -406,7 +414,7 @@ impl Management {
             && p != &e.command
         {
             ui.add(
-                egui::Label::new(format!("Файл: {p}"))
+                egui::Label::new(fmt_tr("Файл: {0}", &[p.clone()]))
                     .wrap()
                     .selectable(true),
             );
@@ -427,13 +435,13 @@ impl Management {
             if let Some(p) = e.item_path() {
                 let ok = e.target.present != Some(false) && self.busy.is_none();
                 if ui
-                    .add_enabled(ok, egui::Button::new("В проводнике"))
+                    .add_enabled(ok, egui::Button::new(tr("В проводнике")))
                     .clicked()
                 {
                     self.file_command = Some(FileCommand::Reveal(p.into()));
                 }
                 if ui
-                    .add_enabled(ok, egui::Button::new("Свойства файла"))
+                    .add_enabled(ok, egui::Button::new(tr("Свойства файла")))
                     .clicked()
                 {
                     self.file_command = Some(FileCommand::Properties(p.into()));
@@ -441,12 +449,12 @@ impl Management {
             }
             if let Some(link) = e.shortcut_path()
                 && Some(link) != e.target.file.as_deref()
-                && ui.button("Показать сам ярлык").clicked()
+                && ui.button(tr("Показать сам ярлык")).clicked()
             {
                 self.file_command = Some(FileCommand::Reveal(link.into()));
             }
         });
-        egui::CollapsingHeader::new("Где зарегистрировано")
+        egui::CollapsingHeader::new(tr("Где зарегистрировано"))
             .id_salt(("startup-location", e.origin(), &e.name))
             .show(ui, |ui| {
                 let source = e.registration();
@@ -458,14 +466,16 @@ impl Management {
                 crate::appearance::copy_button(
                     ui,
                     "registration",
-                    "Копировать регистрацию",
+                    tr("Копировать регистрацию"),
                     || source,
                 );
             });
         ui.add_space(6.);
         ui.label(RichText::new("Работающие процессы").strong());
         if !e.target.can_match_process() {
-            ui.weak("Для этой команды нельзя однозначно определить приложение по пути.");
+            ui.weak(tr(
+                "Для этой команды нельзя однозначно определить приложение по пути.",
+            ));
             return;
         }
         let mut hits: Vec<_> = records
@@ -479,7 +489,7 @@ impl Management {
             .collect();
         hits.sort_unstable_by_key(|r| r.key.pid);
         if hits.is_empty() {
-            ui.weak("Нет подтверждённых совпадений по пути приложения.");
+            ui.weak(tr("Нет подтверждённых совпадений по пути приложения."));
             return;
         }
         self.chosen_pid = self
@@ -491,7 +501,7 @@ impl Management {
         } else {
             egui::ComboBox::from_id_salt("startup-process")
                 .selected_text(self.chosen_pid.map_or_else(
-                    || format!("Выберите процесс ({})", hits.len()),
+                    || fmt_tr("Выберите процесс ({0})", &[hits.len().to_string()]),
                     |k| format!("PID {}", k.pid),
                 ))
                 .show_ui(ui, |ui| {
@@ -506,7 +516,10 @@ impl Management {
         }
         ui.horizontal_wrapped(|ui| {
             if ui
-                .add_enabled(self.chosen_pid.is_some(), egui::Button::new("К процессу"))
+                .add_enabled(
+                    self.chosen_pid.is_some(),
+                    egui::Button::new(tr("К процессу")),
+                )
                 .clicked()
             {
                 self.go_to_process = self.chosen_pid;
@@ -520,7 +533,7 @@ impl Management {
                                 && r.key.pid > 4
                                 && r.key.pid != std::process::id()
                         }),
-                    egui::Button::new("Снять задачу…"),
+                    egui::Button::new(tr("Снять задачу…")),
                 )
                 .on_hover_text(
                     "Завершить только выбранный PID сейчас. Правило запуска при входе не меняется.",

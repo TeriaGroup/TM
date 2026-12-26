@@ -23,6 +23,7 @@ use std::{
     collections::{BTreeMap, VecDeque},
     time::Instant,
 };
+use tm_windows::i18n::tr;
 use tm_windows::performance::{Kind, Resource, Series, Snapshot, Unit};
 
 type History = VecDeque<(Instant, Option<f64>)>;
@@ -559,13 +560,13 @@ impl Performance {
                          let wide_title = ui.available_width() >= 640.0;
                          ui.horizontal(|ui| {
                              ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                  ui.menu_button("Вид", |ui| {egui::ScrollArea::vertical().id_salt("performance-views").max_height((ui.ctx().screen_rect().height()-40.).max(50.)).show(ui,|ui|{
-                                     ui.checkbox(&mut freeze,"Зафиксировать снимок");
+                                  ui.menu_button(tr("Вид"), |ui| {egui::ScrollArea::vertical().id_salt("performance-views").max_height((ui.ctx().screen_rect().height()-40.).max(50.)).show(ui,|ui|{
+                                     ui.checkbox(&mut freeze,tr("Зафиксировать снимок")).on_hover_text(tr("Остановить на текущем снимке графики и значения. Новые замеры продолжат собираться в фоне."));
                                      let tab=self.paging.tab.visible(self.summary);
                                      let graphics=r.kind==Kind::Gpu && !self.summary && self.lab.selected(Kind::Gpu)==lab::Tab::GraphicsTest;
                                      let stress=r.kind==Kind::Cpu && !self.summary && self.lab.selected(Kind::Cpu)==lab::Tab::Stress;
                                      let can_copy=if stress{self.stress.has_report()}else if graphics{self.graphics_test.has_report(&r.key)}else{r.kind!=Kind::Memory||tab!=paging::Tab::Test||self.bench.has_report()};
-                                     if ui.add_enabled(can_copy && !(r.kind==Kind::Memory && tab==paging::Tab::Diagnosis),egui::Button::new("Копировать показатели")).clicked()
+                                     if ui.add_enabled(can_copy && !(r.kind==Kind::Memory && tab==paging::Tab::Diagnosis),egui::Button::new(tr("Копировать показатели"))).clicked()
                                     {
                                          ui.ctx().copy_text(match (r.kind,tab){
                                              _ if stress=>self.stress.report(),
@@ -578,29 +579,29 @@ impl Performance {
                                         });
                                         ui.close();
                                     }
-                                    ui.checkbox(&mut self.grid, "Сетка графика");
-                                    ui.checkbox(&mut self.mini_graphs, "Мини-графики устройств");
-                                    ui.checkbox(&mut self.summary, "Только графики");
+                                    ui.checkbox(&mut self.grid, tr("Сетка графика")).on_hover_text(tr("Показывать координатную сетку на графиках производительности."));
+                                    ui.checkbox(&mut self.mini_graphs, tr("Мини-графики устройств")).on_hover_text(tr("Показывать мини-графики устройств в списке слева."));
+                                    ui.checkbox(&mut self.summary, tr("Только графики")).on_hover_text(tr("Скрыть карточки устройств и оставить только графики выбранного устройства."));
                                     if r.kind == Kind::Cpu {
                                         ui.radio_value(
                                             &mut self.cpu_mode,
                                             CpuView::Overall,
-                                            "Общая загрузка ЦП",
-                                        );
+                                            tr("Общая загрузка ЦП"),
+                                        ).on_hover_text(tr("Показывать суммарную загрузку всех логических процессоров"));
                                          let has_cores=r.series.iter().any(|s|s.key.starts_with("core-"));
                                          ui.add_enabled_ui(has_cores,|ui|ui.radio_value(
                                              &mut self.cpu_mode,
                                              CpuView::Logical,
-                                             "Логические процессоры",
-                                         ));
+                                             tr("Логические процессоры"),
+                                         ).on_hover_text(tr("Показывать загрузку по каждому логическому процессору отдельно")));
                                         if r.series.iter().any(|s| s.key.starts_with("node-")) {
                                             ui.radio_value(
                                                 &mut self.cpu_mode,
                                                 CpuView::Numa,
-                                                "Узлы NUMA",
-                                            );
+                                                tr("Узлы NUMA"),
+                                            ).on_hover_text(tr("Группировать логические процессоры по узлам NUMA"));
                                         }
-                                         ui.add_enabled_ui(self.cpu_mode==CpuView::Overall && r.series.iter().any(|s|s.key=="kernel"),|ui|ui.checkbox(&mut self.kernel, "Показывать время ядра"));
+                                         ui.add_enabled_ui(self.cpu_mode==CpuView::Overall && r.series.iter().any(|s|s.key=="kernel"),|ui|ui.checkbox(&mut self.kernel, tr("Показывать время ядра")).on_hover_text(tr("Время ядра в общей загрузке ЦП: работа ядра и драйверов.")));
                                     }
                                     ui.separator();
                                     for length in [30, 60, 120] {
@@ -1045,12 +1046,20 @@ fn preferred_engines<'a>(engines: &[&'a Series]) -> Vec<&'a Series> {
 
 fn copy_resource(r: &Resource) -> String {
     let mut lines = vec![r.title.clone(), r.model.clone()];
-    lines.extend(
-        r.series
-            .iter()
-            .map(|m| format!("{}\t{}", m.label, m.unit.format(m.value))),
-    );
-    lines.extend(r.details.iter().map(|(k, v)| format!("{k}\t{v}")));
+    lines.extend(r.series.iter().map(|m| {
+        format!(
+            "{}\t{}",
+            tm_windows::i18n::translate(&m.label),
+            m.unit.format(m.value)
+        )
+    }));
+    lines.extend(r.details.iter().map(|(k, v)| {
+        format!(
+            "{}\t{}",
+            tm_windows::i18n::translate(k),
+            tm_windows::i18n::translate(v)
+        )
+    }));
     lines.extend(r.diagnostics.sensors.iter().map(|s| {
         format!(
             "{}\t{}\t{}",
@@ -1099,8 +1108,9 @@ fn device_properties(ui: &mut Ui, r: &Resource, help: &mut help::Help, s: &Snaps
             .spacing([20., 4.])
             .show(ui, |ui| {
                 for (offset, (key, value)) in rows.iter().enumerate() {
-                    let name = ui.label(RichText::new(key).weak());
-                    let cell = ui.label(value);
+                    let name = ui
+                        .label(RichText::new(tm_windows::i18n::translate(key).into_owned()).weak());
+                    let cell = ui.label(tm_windows::i18n::translate(value).into_owned());
                     help.attach(
                         ui,
                         name.rect.union(cell.rect),

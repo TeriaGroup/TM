@@ -35,18 +35,23 @@ impl Default for Config {
 impl Config {
     pub fn label(self) -> String {
         let pace = if self.intensive {
-            "интенсивная"
+            crate::i18n::tr("интенсивная")
         } else {
-            "умеренная"
+            crate::i18n::tr("умеренная")
         };
         let display = if self.show_scene {
-            "с окном сцены"
+            crate::i18n::tr("с окном сцены")
         } else {
-            "без окна сцены"
+            crate::i18n::tr("без окна сцены")
         };
-        format!(
-            "{} с · {} % свободного бюджета после резерва · {pace} нагрузка · {display}",
-            self.seconds, self.percent
+        crate::i18n::fmt_tr(
+            "{0} с · {1} % свободного бюджета после резерва · {2} нагрузка · {3}",
+            &[
+                self.seconds.to_string(),
+                self.percent.to_string(),
+                pace.to_string(),
+                display.to_string(),
+            ],
         )
     }
 }
@@ -109,8 +114,9 @@ pub fn run(
     let dedicated = desc.DedicatedVideoMemory as u64;
     if config.show_scene {
         window::with_window(stop, |window| {
-            let mut display = display::Display::new(&renderer, window)
-                .map_err(|e| format!("Подготовка вывода сцены: {e}"))?;
+            let mut display = display::Display::new(&renderer, window).map_err(|e| {
+                crate::i18n::fmt_tr("Подготовка вывода сцены: {0}", &[e.to_string()])
+            })?;
             window.show();
             display.present(&renderer)?;
             exercise(&renderer, dedicated, config, stop, Some(display), send)
@@ -172,7 +178,7 @@ fn exercise(
                             std::hint::black_box(&scene.poses);
                         }
                     })
-                    .map_err(|e| format!("Запуск расчёта ЦП: {e}"))?;
+                    .map_err(|e| crate::i18n::fmt_tr("Запуск расчёта ЦП: {0}", &[e.to_string()]))?;
             }
         }
         let mut scene = Scene::new();

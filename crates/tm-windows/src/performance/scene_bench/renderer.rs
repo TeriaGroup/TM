@@ -20,7 +20,12 @@ fn selected(key: &str) -> Result<(IDXGIAdapter1, DXGI_ADAPTER_DESC1), String> {
             let adapter = match factory.EnumAdapters1(i) {
                 Ok(a) => a,
                 Err(e) if e.code() == DXGI_ERROR_NOT_FOUND => break,
-                Err(e) => return Err(format!("Перечисление адаптеров DXGI: {e}")),
+                Err(e) => {
+                    return Err(crate::i18n::fmt_tr(
+                        "Перечисление адаптеров DXGI: {0}",
+                        &[e.to_string()],
+                    ));
+                }
             };
             let d = adapter.GetDesc1().map_err(|e| e.to_string())?;
             let id = format!(
@@ -60,7 +65,10 @@ pub(super) fn compile(src: &[u8], entry: PCSTR, profile: PCSTR) -> Result<ID3DBl
                     .to_owned()
             })
             .unwrap_or_default();
-        return Err(format!("Компиляция шейдера: {e} {detail}"));
+        return Err(crate::i18n::fmt_tr(
+            "Компиляция шейдера: {0} {1}",
+            &[e.to_string(), detail.to_string()],
+        ));
     }
     code.ok_or_else(|| "Компилятор не вернул шейдер.".into())
 }
@@ -163,8 +171,10 @@ impl Renderer {
                 pixels.push(seed);
             }
         }
-        let renderer = Self::create(&adapter, size, blob(&vs), blob(&ps), &pixels)
-            .map_err(|e| format!("Direct3D 11 (требуется FL 11_0): {e}"))?;
+        let renderer =
+            Self::create(&adapter, size, blob(&vs), blob(&ps), &pixels).map_err(|e| {
+                crate::i18n::fmt_tr("Direct3D 11 (требуется FL 11_0): {0}", &[e.to_string()])
+            })?;
         Ok((renderer, desc))
     }
     pub fn budget(&self) -> Result<DXGI_QUERY_VIDEO_MEMORY_INFO, String> {
@@ -174,7 +184,7 @@ impl Renderer {
             .ok_or("Драйвер не предоставляет локальный бюджет DXGI.")?;
         let mut info = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
         unsafe { adapter.QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut info) }
-            .map_err(|e| format!("Бюджет видеопамяти DXGI: {e}"))?;
+            .map_err(|e| crate::i18n::fmt_tr("Бюджет видеопамяти DXGI: {0}", &[e.to_string()]))?;
         if info.Budget == 0 {
             return Err("Локальный бюджет видеопамяти неизвестен.".into());
         }
@@ -403,11 +413,13 @@ impl Renderer {
             match hr.0 {
                 0 => return Ok(value),
                 1 if at.elapsed() < Duration::from_secs(5) => std::thread::yield_now(),
-                1 => return Err("GPU не завершил пакет кадров за 5 секунд.".into()),
+                1 => {
+                    return Err(crate::i18n::tr("GPU не завершил пакет кадров за 5 секунд.").into());
+                }
                 _ => {
-                    return Err(format!(
-                        "Ожидание GPU: {}",
-                        windows::core::Error::from_hresult(hr)
+                    return Err(crate::i18n::fmt_tr(
+                        "Ожидание GPU: {0}",
+                        &[windows::core::Error::from_hresult(hr).to_string()],
                     ));
                 }
             }

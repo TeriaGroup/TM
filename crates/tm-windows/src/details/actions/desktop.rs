@@ -92,7 +92,12 @@ pub(super) fn open(file: &str, args: &str) -> io::Result<()> {
             &VARIANT::from(SW_SHOWNORMAL),
         )
     });
-    result.map_err(|e| io::Error::other(format!("Проводник не выполнил обычный запуск: {e}")))
+    result.map_err(|e| {
+        io::Error::other(crate::i18n::fmt_tr(
+            "Проводник не выполнил обычный запуск: {0}",
+            &[e.to_string()],
+        ))
+    })
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="TM — личный ярлык диспетчера задач" Manufacturer="DUFA14" Version="$(Version)"
-           UpgradeCode="AA49CE1F-2568-4B7F-8316-F4F48ED37644" ProductCode="$(MenuProductCode)" Scope="perUser" InstallerVersion="500" Language="1049" Codepage="1251">
-    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="Уже установлена более новая версия ярлыка TM."/>
+  <Package Name="TM - personal task manager shortcut" Manufacturer="DUFA14" Version="$(Version)"
+           UpgradeCode="AA49CE1F-2568-4B7F-8316-F4F48ED37644" ProductCode="$(MenuProductCode)" Scope="perUser" InstallerVersion="500" Language="1033" Codepage="1251">
+    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer version of the TM shortcut is already installed."/>
     <SummaryInformation Codepage="1251"/>
     <MediaTemplate EmbedCab="yes"/>
     <StandardDirectory Id="LocalAppDataFolder">
@@ -19,10 +19,10 @@
     <Binary Id="MenuInspector" SourceFile="$(MenuGuard)"/>
     <CustomAction Id="InspectMenuSlot" BinaryRef="MenuInspector" DllEntry="InspectMenuSlot" Execute="immediate" Return="check"/>
     <SetProperty Id="REINSTALL" Value="ALL" Before="CostInitialize" Sequence="both" Condition="Installed AND TM_APPLY AND NOT REMOVE AND NOT REINSTALL"/>
-    <Launch Condition="NOT ALLUSERS" Message="Этот режим доступен только для личного меню «Пуск»."/>
-    <Launch Condition="Installed OR TM_MACHINE_INSTALLED" Message="Сначала установите основную программу TM."/>
+    <Launch Condition="NOT ALLUSERS" Message="This mode is available only for the personal Start menu."/>
+    <Launch Condition="Installed OR TM_MACHINE_INSTALLED" Message="Install the main TM program first."/>
     <Launch Condition="(Installed AND REMOVE) OR TmSlot = &quot;free&quot; OR ((Installed OR WIX_UPGRADE_DETECTED) AND TmSlot = &quot;ours&quot;)"
-            Message="В личном меню «Пуск» уже есть свой ярлык «Диспетчер задач». Он сохранён. Чтобы включить режим TM, сначала переименуйте свой ярлык."/>
+            Message="Your personal Start menu already has its own Task Manager shortcut. It is kept. To enable TM mode, rename your shortcut first."/>
     <InstallUISequence>
       <AppSearch After="CostFinalize"/>
       <Custom Action="InspectMenuSlot" After="AppSearch"/>
@@ -39,7 +39,7 @@
       <File Id="UserMenuLauncher" Source="$(MenuLauncher)"/>
       <Shortcut Id="PersonalTaskManager" Directory="PersonalTools" Name="Task Manager" Target="[#UserMenuLauncher]"
                 DisplayResourceDll="[ProgramFiles64Folder]TM Task Manager\task-manager.exe" DisplayResourceId="202"
-                WorkingDirectory="TmMenuApp" Description="Открыть диспетчер задач TM; если TM удалён — диспетчер Windows.">
+                WorkingDirectory="TmMenuApp" Description="Open TM Task Manager; if TM is removed, the Windows task manager.">
         <ShortcutProperty Key="System.AppUserModel.ID" Value="DUFA14.TM.PersonalTaskManager"/>
       </Shortcut>
       <RegistryValue Root="HKCU" Key="Software\DUFA14\TM\StartMenuChoice" Name="Enabled" Type="integer" Value="1" KeyPath="yes"/>

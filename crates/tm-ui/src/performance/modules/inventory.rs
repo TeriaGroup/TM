@@ -1,5 +1,6 @@
 use super::{Modules, board, property_grid, slot_label, undescribed};
 use eframe::egui::{self, RichText, Ui};
+use tm_windows::i18n::{fmt_tr, tr};
 use tm_windows::performance::{Resource, memory::Dimm};
 
 type Row = (&'static str, String);
@@ -79,9 +80,15 @@ fn summary(ui: &mut Ui, r: &Resource) {
             ));
         }
         ui.label(if partial {
-            format!("Описано слотов: {}, занято: {occupied}", all.len())
+            fmt_tr(
+                "Описано слотов: {0}, занято: {1}",
+                &[all.len().to_string(), occupied.to_string()],
+            )
         } else {
-            format!("Занято слотов: {occupied} из {}", all.len())
+            fmt_tr(
+                "Занято слотов: {0} из {1}",
+                &[occupied.to_string(), all.len().to_string()],
+            )
         });
     });
     if let Some(note) = undescribed(r) {
@@ -96,11 +103,11 @@ fn summary(ui: &mut Ui, r: &Resource) {
 
 fn properties(ui: &mut Ui, d: &Dimm) {
     let module = |ui: &mut Ui| {
-        ui.label(tm_fluent::section(ui, "Модуль", 15.));
+        ui.label(tm_fluent::section(ui, tr("Модуль"), 15.));
         property_grid(ui, "dimm-identity", false, module_fields(d));
     };
     let mode = |ui: &mut Ui| {
-        ui.label(tm_fluent::section(ui, "Режим по SMBIOS", 15.));
+        ui.label(tm_fluent::section(ui, tr("Режим по SMBIOS"), 15.));
         property_grid(ui, "dimm-mode", false, mode_fields(d));
         ui.label(
             RichText::new(
@@ -124,7 +131,7 @@ fn properties(ui: &mut Ui, d: &Dimm) {
 
 fn selector(ui: &mut Ui, all: &[Dimm], idx: &mut usize) {
     let choose = |ui: &mut Ui| {
-        let label = ui.label("Выбранный слот");
+        let label = ui.label(tr("Выбранный слот"));
         let width = ui.available_width().clamp(1., 310.);
         egui::ComboBox::from_id_salt("chosen-dimm")
             .width(width)
@@ -151,7 +158,7 @@ impl Modules {
     pub(super) fn inventory<'r>(&mut self, ui: &mut Ui, r: &'r Resource) -> Option<&'r Dimm> {
         let all = &r.diagnostics.modules;
         ui.horizontal_wrapped(|ui| {
-            ui.heading("Модули памяти");
+            ui.heading(tr("Модули памяти"));
             if !all.is_empty() || !r.diagnostics.sensors.is_empty() || !r.diagnostics.spd.is_empty()
             {
                 crate::appearance::copy_button(
@@ -167,7 +174,7 @@ impl Modules {
             }
         });
         let Some(mut idx) = self.selected_index(all) else {
-            ui.label("В SMBIOS нет описания слотов памяти.");
+            ui.label(tr("В SMBIOS нет описания слотов памяти."));
             if let Some(note) = undescribed(r) {
                 ui.weak(note);
             }
@@ -185,10 +192,10 @@ impl Modules {
         ui.add_space(3.);
         ui.separator();
         if d.empty {
-            ui.label(tm_fluent::section(ui, "Свободный слот", 18.));
-            ui.label(format!(
-                "{}: по данным SMBIOS модуль не установлен.",
-                d.slot()
+            ui.label(tm_fluent::section(ui, tr("Свободный слот"), 18.));
+            ui.label(fmt_tr(
+                "{0}: по данным SMBIOS модуль не установлен.",
+                &[d.slot().to_string()],
             ));
         } else {
             let title = [d.maker.as_str(), d.part.as_str()]
@@ -197,7 +204,7 @@ impl Modules {
                 .collect::<Vec<_>>()
                 .join(" ");
             let title = if title.is_empty() {
-                format!("Модуль в слоте {}", idx + 1)
+                fmt_tr("Модуль в слоте {0}", &[(idx + 1).to_string()])
             } else {
                 title
             };

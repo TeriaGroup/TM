@@ -1,3 +1,4 @@
+use tm_windows::i18n::{fmt_tr, tr};
 mod credentials;
 mod github;
 mod package;
@@ -95,7 +96,7 @@ impl Updates {
                 self.worker = Some(rx);
                 self.status = "Проверяем GitHub Releases…".into();
             }
-            Err(e) => self.status = format!("Не удалось начать проверку: {e}"),
+            Err(e) => self.status = fmt_tr("Не удалось начать проверку: {0}", &[e.to_string()]),
         }
     }
     pub fn poll(&mut self, ctx: &Context, settings: &mut Settings) -> Option<semver::Version> {
@@ -123,7 +124,7 @@ impl Updates {
         };
         match event {
             Event::Downloading(v) => {
-                self.status = format!("Скачиваем TM {v} и проверяем SHA-256…");
+                self.status = fmt_tr("Скачиваем TM {0} и проверяем SHA-256…", &[v.to_string()]);
                 ctx.request_repaint();
             }
             Event::Finished(result) => {
@@ -133,12 +134,13 @@ impl Updates {
                     Err(e) => e,
                     Ok(Found::Current) => "Установлена актуальная версия.".into(),
                     Ok(Found::Empty) => "В репозитории пока нет стабильных релизов.".into(),
-                    Ok(Found::Portable(v)) => format!(
-                        "Доступна версия {v}. Для переносной копии скачайте установщик со страницы релизов."
+                    Ok(Found::Portable(v)) => fmt_tr(
+                        "Доступна версия {0}. Для переносной копии скачайте установщик со страницы релизов.",
+                        &[v.to_string()],
                     ),
                     Ok(Found::Ready(pending)) => {
                         let version = pending.version.clone();
-                        self.status = format!("TM {version} скачан и проверен.");
+                        self.status = fmt_tr("TM {0} скачан и проверен.", &[version.to_string()]);
                         self.ready = Some(pending);
                         return Some(version);
                     }
@@ -161,8 +163,9 @@ impl Updates {
                 true
             }
             Err(e) => {
-                self.status = format!(
-                    "Установщик не запущен: {e}. Можно повторить или закрыть TM без обновления."
+                self.status = fmt_tr(
+                    "Установщик не запущен: {0}. Можно повторить или закрыть TM без обновления.",
+                    &[e.to_string()],
                 );
                 self.skip_exit = true;
                 false
@@ -181,30 +184,37 @@ impl Updates {
         }
     }
     pub fn controls(&mut self, ui: &mut Ui, settings: &mut Settings) {
-        ui.label(format!("Текущая версия: {}", github::VERSION));
+        ui.label(fmt_tr(
+            "Текущая версия: {0}",
+            &[github::VERSION.to_string()],
+        ));
         if self.installed.is_some() {
             tm_fluent::switch_row(
                 ui,
-                "Автообновление при выходе",
-                "Проверять GitHub раз в сутки. Если новая версия готова, установить её при закрытии TM без перезагрузки Windows.",
+                tr("Автообновление при выходе"),
+                tr(
+                    "Проверять GitHub раз в сутки. Если новая версия готова, установить её при закрытии TM без перезагрузки Windows.",
+                ),
                 &mut settings.auto_update,
             );
         } else {
-            ui.label("Переносная копия: автоматическая установка доступна в установленном TM.");
+            ui.label(tr(
+                "Переносная копия: автоматическая установка доступна в установленном TM.",
+            ));
         }
         ui.label(&self.status);
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(
                     self.worker.is_none() && self.ready.is_none(),
-                    egui::Button::new("Проверить сейчас"),
+                    egui::Button::new(tr("Проверить сейчас")),
                 )
                 .clicked()
             {
                 self.check(ui.ctx());
             }
             if self.ready.is_some()
-                && ui.button("Установить и закрыть TM").clicked()
+                && ui.button(tr("Установить и закрыть TM")).clicked()
                 && self.apply()
             {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);

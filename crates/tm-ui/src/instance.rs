@@ -4,6 +4,7 @@ use std::{
     ptr,
     time::{Duration, Instant},
 };
+use tm_windows::i18n::fmt_tr;
 use windows_sys::{
     Win32::{Foundation::*, System::Threading::CreateMutexW, UI::WindowsAndMessaging::*},
     core::w,
@@ -45,8 +46,9 @@ pub fn request_elevation() -> io::Result<()> {
         )
     };
     if hr < 0 && hr != RPC_E_CHANGED_MODE {
-        return Err(io::Error::other(format!(
-            "Не удалось открыть оболочку Windows: {hr:#x}"
+        return Err(io::Error::other(fmt_tr(
+            "Не удалось открыть оболочку Windows: {0}",
+            &[format!("{hr:#x}")],
         )));
     }
     let result = if unsafe { ShellExecuteExW(&mut info) } == 0 {

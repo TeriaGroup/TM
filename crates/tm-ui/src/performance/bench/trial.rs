@@ -1,4 +1,5 @@
 use std::time::Duration;
+use tm_windows::i18n::{fmt_tr, tr};
 use tm_windows::performance::benchmark::{Failure, Mode, Operation, WorkerCpu};
 
 pub(super) const MIB: usize = 1 << 20;
@@ -30,11 +31,12 @@ impl Settings {
     }
 }
 pub(super) fn title(mode: Mode) -> &'static str {
-    match mode {
+    let text = match mode {
         Mode::Speed => "Только скорость",
         Mode::Quick => "С проверкой данных",
         Mode::Extended => "Расширенная проверка",
-    }
+    };
+    tr(text)
 }
 pub(super) fn number(v: f64, digits: usize) -> String {
     format!("{v:.digits$}").replace('.', ",")
@@ -122,36 +124,47 @@ impl Trial {
     }
     pub fn configuration(&self) -> String {
         let cpu = if self.settings.threads > 1 {
-            format!("потоков: {}", self.settings.threads)
+            fmt_tr("потоков: {0}", &[self.settings.threads.to_string()])
         } else {
             self.cpu.map_or_else(
-                || "один поток, привязка не подтверждена".into(),
-                |c| format!("1 поток · логический ЦП {}:{}", c.group, c.number),
+                || tr("один поток, привязка не подтверждена").into(),
+                |c| {
+                    fmt_tr(
+                        "1 поток · логический ЦП {0}:{1}",
+                        &[c.group.to_string(), c.number.to_string()],
+                    )
+                },
             )
         };
-        format!(
-            "№{} · {} · {} МиБ · {cpu}",
-            self.id,
-            title(self.settings.mode),
-            self.settings.mib
+        fmt_tr(
+            "№{0} · {1} · {2} МиБ · {3}",
+            &[
+                self.id.to_string(),
+                title(self.settings.mode).to_string(),
+                self.settings.mib.to_string(),
+                cpu,
+            ],
         )
     }
     pub fn status(&self) -> String {
         match &self.end {
-            None => format!("Выполняется: {}", self.phase),
+            None => fmt_tr("Выполняется: {0}", &[self.phase.clone()]),
             Some((Finish::Complete, elapsed)) => {
                 let s = number(elapsed.as_secs_f64(), 1);
                 if self.settings.mode == Mode::Speed {
-                    format!("Скорость измерена за {s} с. Проверка целостности не запускалась.")
+                    fmt_tr(
+                        "Скорость измерена за {0} с. Проверка целостности не запускалась.",
+                        &[s],
+                    )
                 } else {
-                    format!(
-                        "Завершено за {s} с. В проверенном буфере ({} МиБ) ошибок не найдено.",
-                        self.settings.mib
+                    fmt_tr(
+                        "Завершено за {0} с. В проверенном буфере ({1} МиБ) ошибок не найдено.",
+                        &[s, self.settings.mib.to_string()],
                     )
                 }
             }
             Some((Finish::Cancelled, _)) => {
-                "Остановлено. Показаны только завершённые измерения.".into()
+                tr("Остановлено. Показаны только завершённые измерения.").into()
             }
             Some((Finish::Failed(message), _)) => message.clone(),
         }
@@ -180,15 +193,15 @@ impl Trial {
     }
     pub fn report(&self, previous: Option<&Self>) -> String {
         let mut lines = vec![
-            "TM · тест памяти и кэша".into(),
+            tr("TM · тест памяти и кэша").into(),
             self.configuration(),
             self.status(),
         ];
         if self.settings.threads > 1 {
-            lines.push("Буфер разделён между потоками. Скорость суммарная; попадание в указанный уровень кэша не проверяется.".into());
+            lines.push(tr("Буфер разделён между потоками. Скорость суммарная; попадание в указанный уровень кэша не проверяется.").into());
         }
         lines.push(
-            "Набор\tКэш опорного ЦП, байт\tБуфер теста, байт\tЧтение, ГиБ/с\tЗапись, ГиБ/с\tКопирование, ГиБ/с\tЗадержка, нс"
+            tr("Набор\tКэш опорного ЦП, байт\tБуфер теста, байт\tЧтение, ГиБ/с\tЗапись, ГиБ/с\tКопирование, ГиБ/с\tЗадержка, нс")
                 .into(),
         );
         for row in &self.rows {
@@ -202,9 +215,9 @@ impl Trial {
             ));
         }
         if let Some(prev) = previous.filter(|p| self.comparable(p)) {
-            lines.push(format!(
-                "Изменение для буфера к №{} (для задержки меньше — лучше):",
-                prev.id
+            lines.push(fmt_tr(
+                "Изменение для буфера к №{0} (для задержки меньше — лучше):",
+                &[prev.id.to_string()],
             ));
             lines.extend(
                 Operation::ALL.into_iter().filter_map(|op| {

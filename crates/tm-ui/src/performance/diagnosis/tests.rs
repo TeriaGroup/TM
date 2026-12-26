@@ -240,7 +240,7 @@ fn selecting_a_peak_recovers_its_measured_volume_and_issuers_after_traffic_stops
         "1,0 МиБ",
         "System (4)",
         "Неизвестный инициатор",
-        "интервал 2.00 с",
+        "интервал 2,00 с",
     ] {
         assert!(peak.contains(text), "{text}");
     }

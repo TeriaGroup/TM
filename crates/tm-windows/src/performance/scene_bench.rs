@@ -78,19 +78,21 @@ pub enum Stage {
 }
 impl Stage {
     pub fn label(self) -> &'static str {
-        match self {
+        let text = match self {
             Self::Cpu => "ЦП · обновление сцены",
             Self::Gpu => "GPU · рендеринг",
             Self::Copy => "Память GPU · копирование",
             Self::Combined => "ЦП + GPU · полный кадр",
-        }
+        };
+        crate::i18n::tr(text)
     }
     pub fn unit(self) -> &'static str {
-        match self {
+        let text = match self {
             Self::Cpu => "обновлений/с",
             Self::Copy => "ГиБ/с",
             _ => "кадр/с",
-        }
+        };
+        crate::i18n::tr(text)
     }
 }
 pub enum Update {

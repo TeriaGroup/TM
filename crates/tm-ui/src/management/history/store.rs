@@ -9,6 +9,7 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+use tm_windows::i18n::fmt_tr;
 
 const DAY: u64 = 86400;
 fn now() -> u64 {
@@ -223,15 +224,16 @@ fn run(path: Option<PathBuf>, jobs: Receiver<Request>, views: Sender<Preview>) {
     let mut notice = disk
         .as_ref()
         .err()
-        .map(|e| format!("Журнал хранится в памяти: {e}"));
+        .map(|e| fmt_tr("Журнал хранится в памяти: {0}", &[e.to_string()]));
     let disk = disk.ok();
     let mut blocked = false;
     let mut archive = match disk.as_ref().map(|d| d.load(time)) {
         Some(Ok(v)) => v,
         Some(Err(e)) => {
             blocked = true;
-            notice = Some(format!(
-                "Существующий журнал не удалось прочитать. Новые данные хранятся в памяти до очистки: {e}"
+            notice = Some(fmt_tr(
+                "Существующий журнал не удалось прочитать. Новые данные хранятся в памяти до очистки: {0}",
+                &[e.to_string()],
             ));
             Archive::new(time)
         }
@@ -258,8 +260,9 @@ fn run(path: Option<PathBuf>, jobs: Receiver<Request>, views: Sender<Preview>) {
                     && let Some(d) = &disk
                     && let Err(e) = d.back_up_unreadable()
                 {
-                    notice = Some(format!(
-                        "Не удалось сохранить исходный файл. Очистка отменена: {e}"
+                    notice = Some(fmt_tr(
+                        "Не удалось сохранить исходный файл. Очистка отменена: {0}",
+                        &[e.to_string()],
                     ));
                     let _ = views.send(archive.preview(time, notice.clone()));
                     continue;
@@ -275,7 +278,10 @@ fn run(path: Option<PathBuf>, jobs: Receiver<Request>, views: Sender<Preview>) {
                     match d.save(&archive) {
                         Ok(()) => dirty = false,
                         Err(e) => {
-                            notice = Some(format!("Не удалось сохранить очищенный журнал: {e}"))
+                            notice = Some(fmt_tr(
+                                "Не удалось сохранить очищенный журнал: {0}",
+                                &[e.to_string()],
+                            ))
                         }
                     }
                 }
@@ -292,7 +298,9 @@ fn run(path: Option<PathBuf>, jobs: Receiver<Request>, views: Sender<Preview>) {
                     dirty = false;
                     notice = None;
                 }
-                Err(e) => notice = Some(format!("Не удалось сохранить журнал: {e}")),
+                Err(e) => {
+                    notice = Some(fmt_tr("Не удалось сохранить журнал: {0}", &[e.to_string()]))
+                }
             }
             last_save = Instant::now();
         }

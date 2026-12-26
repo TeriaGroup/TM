@@ -62,6 +62,7 @@ namespace TM.Hardware {
                     if(idle!=null)since.Restart();
                     var bytes=read();
                     if(bytes.Count>=2 && bytes.Count<=capacity-8) SensorWire.Publish(view,notice,ref seq,bytes);
+                    SensorWire.MarkPublished(name);
                     if(stop.WaitOne(450))break;
                 }
             }

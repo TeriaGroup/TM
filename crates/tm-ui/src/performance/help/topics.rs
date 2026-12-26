@@ -1,3 +1,4 @@
+use tm_windows::i18n::tr;
 use tm_windows::performance::Kind;
 
 pub(super) fn topic(kind: Kind, k: &str) -> Option<(&'static str, &'static str)> {
@@ -5,7 +6,7 @@ pub(super) fn topic(kind: Kind, k: &str) -> Option<(&'static str, &'static str)>
     let file = "Источник: Windows · активные файлы подкачки";
     let hw = "Источник: сведения оборудования и драйвера";
     let perf = "Источник: системные счётчики производительности";
-    Some(match k {
+    let texts = match k {
         "Уровень заряда" if kind == Kind::Battery => (
             "Доля оставшейся энергии от ёмкости при полной зарядке. Изношенная батарея тоже может показывать 100 %.",
             "Источник: контроллер батареи или сводка Windows",
@@ -323,5 +324,6 @@ pub(super) fn topic(kind: Kind, k: &str) -> Option<(&'static str, &'static str)>
             )
         }
         _ => return None,
-    })
+    };
+    Some((tr(texts.0), tr(texts.1)))
 }

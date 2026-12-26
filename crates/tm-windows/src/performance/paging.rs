@@ -318,9 +318,15 @@ fn configured_size(setting: &str, path: &str) -> Option<String> {
         return None;
     }
     match (min, max) {
-        (0, 0) => Some("По выбору Windows".into()),
-        (a, b) if a == b => Some(format!("Фиксированный · {a} МиБ")),
-        (a, b) if a <= b => Some(format!("От {a} до {b} МиБ")),
+        (0, 0) => Some(crate::i18n::tr("По выбору Windows").into()),
+        (a, b) if a == b => Some(crate::i18n::fmt_tr(
+            "Фиксированный · {0} МиБ",
+            &[a.to_string()],
+        )),
+        (a, b) if a <= b => Some(crate::i18n::fmt_tr(
+            "От {0} до {1} МиБ",
+            &[a.to_string(), b.to_string()],
+        )),
         _ => None,
     }
 }

@@ -1,6 +1,7 @@
-use super::{Page, Rate, Settings, Theme};
+use super::{LangChoice, Page, Rate, Settings, Theme};
 use eframe::egui::{self, Ui};
 use tm_fluent::{Palette, Tone, notice, section, switch_row};
+use tm_windows::i18n::tr;
 
 #[derive(Copy, Clone, Eq, PartialEq)]
 enum Key {
@@ -18,6 +19,7 @@ enum Key {
     Confirm,
     Hwinfo,
     ProductUpdates,
+    Language,
 }
 struct Pref(Key, &'static str, &'static str, &'static str);
 const GROUPS: &[(&str, &[Pref])] = &[
@@ -35,6 +37,12 @@ const GROUPS: &[(&str, &[Pref])] = &[
                 "Скорость обновления",
                 "На паузе F5 по-прежнему получает один снимок.",
                 "интервал частота пауза сбор",
+            ),
+            Pref(
+                Key::Language,
+                "Язык интерфейса",
+                "Автоматически по языку Windows или вручную. Переключение применяется сразу.",
+                "язык english русский language locale",
             ),
             Pref(
                 Key::Admin,
@@ -143,8 +151,8 @@ fn setting(ui: &mut Ui, p: &Pref, space: f32, control: impl FnOnce(&mut Ui, egui
             let width = ui.available_width();
             ui.set_width(width);
             let caption = |ui: &mut Ui| {
-                let title = ui.label(p.1);
-                ui.add(egui::Label::new(egui::RichText::new(p.2).small().weak()).wrap());
+                let title = ui.label(tr(p.1));
+                ui.add(egui::Label::new(egui::RichText::new(tr(p.2)).small().weak()).wrap());
                 title.id
             };
             if width < space + 205. {
@@ -172,7 +180,7 @@ fn admin_launch_switch(ui: &mut Ui, p: &Pref) -> std::io::Result<()> {
     use tm_windows::installation::{always_run_as_admin, set_always_run_as_admin};
     match always_run_as_admin() {
         Ok(mut enabled) => {
-            if switch_row(ui, p.1, p.2, &mut enabled).changed() {
+            if switch_row(ui, tr(p.1), tr(p.2), &mut enabled).changed() {
                 set_always_run_as_admin(enabled)?;
             }
         }
@@ -181,7 +189,10 @@ fn admin_launch_switch(ui: &mut Ui, p: &Pref) -> std::io::Result<()> {
                 switch_row(
                     ui,
                     p.1,
-                    &format!("Не удалось прочитать параметр: {e}"),
+                    &tm_windows::i18n::fmt_tr(
+                        "Не удалось прочитать параметр: {0}",
+                        &[e.to_string()],
+                    ),
                     &mut false,
                 );
             });
@@ -216,7 +227,7 @@ impl Settings {
                     }
                     ui.add_space(if any { 13. } else { 3. });
                     any = true;
-                    ui.label(section(ui, group, 17.));
+                    ui.label(section(ui, tr(group), 17.));
                     egui::Frame::new()
                         .fill(colors.surface)
                         .stroke(egui::Stroke::new(1.0_f32, colors.border))
@@ -244,14 +255,14 @@ impl Settings {
                                             Key::Hwinfo => &mut self.hwinfo_fallback,
                                             _ => &mut self.confirm_efficiency,
                                         };
-                                        switch_row(ui, p.1, p.2, val);
+                                        switch_row(ui, tr(p.1), tr(p.2), val);
                                     }
                                     Key::Start => setting(ui, p, 226., |ui, title| {
                                         egui::ComboBox::from_id_salt("start-page")
                                             .width(ui.available_width().min(215.))
                                             .truncate()
                                             .selected_text(if self.remember_last {
-                                                "Последний рабочий раздел"
+                                                tr("Последний рабочий раздел")
                                             } else {
                                                 self.page().title()
                                             })
@@ -259,7 +270,7 @@ impl Settings {
                                                 if ui
                                                     .selectable_label(
                                                         self.remember_last,
-                                                        "Последний рабочий раздел",
+                                                        tr("Последний рабочий раздел"),
                                                     )
                                                     .clicked()
                                                 {
@@ -297,11 +308,11 @@ impl Settings {
                                         let label =
                                             rates.iter().find(|(r, _)| *r == self.rate).unwrap().1;
                                         egui::ComboBox::from_id_salt("refresh-rate")
-                                            .selected_text(label)
+                                            .selected_text(tr(label))
                                             .show_ui(ui, |ui| {
                                                 for (r, name) in rates {
                                                     if ui
-                                                        .selectable_label(self.rate == r, name)
+                                                        .selectable_label(self.rate == r, tr(name))
                                                         .clicked()
                                                     {
                                                         self.set_rate(r);
@@ -312,10 +323,36 @@ impl Settings {
                                             .response
                                             .labelled_by(title);
                                     }),
+                                    Key::Language => setting(ui, p, 205., |ui, title| {
+                                        let selected = match self.language {
+                                            LangChoice::Auto => tr("Авто (язык Windows)"),
+                                            LangChoice::Russian => "Русский",
+                                            LangChoice::English => "English",
+                                        };
+                                        egui::ComboBox::from_id_salt("interface-language")
+                                            .selected_text(selected)
+                                            .show_ui(ui, |ui| {
+                                                for (v, name) in [
+                                                    (LangChoice::Auto, tr("Авто (язык Windows)")),
+                                                    (LangChoice::Russian, "Русский"),
+                                                    (LangChoice::English, "English"),
+                                                ] {
+                                                    ui.selectable_value(
+                                                        &mut self.language,
+                                                        v,
+                                                        name,
+                                                    );
+                                                }
+                                            })
+                                            .response
+                                            .labelled_by(title);
+                                    }),
                                     Key::Admin => setting(ui, p, 180., |ui, _| {
                                         if ui
-                                            .button("Перезапустить…")
-                                            .on_hover_text("Перезапустить с правами администратора")
+                                            .button(tr("Перезапустить…"))
+                                            .on_hover_text(tr(
+                                                "Перезапустить с правами администратора",
+                                            ))
                                             .clicked()
                                         {
                                             elevate = Ok(true);
@@ -333,7 +370,7 @@ impl Settings {
                                                 (Theme::Light, "Светлая"),
                                                 (Theme::Dark, "Тёмная"),
                                             ] {
-                                                tm_fluent::tab(ui, &mut self.theme, v, name);
+                                                tm_fluent::tab(ui, &mut self.theme, v, tr(name));
                                             }
                                         });
                                     }),
@@ -358,7 +395,7 @@ impl Settings {
                                             .labelled_by(title);
                                     }),
                                     Key::Reset => setting(ui, p, 190., |ui, _| {
-                                        if ui.button("Сбросить оформление").clicked()
+                                        if ui.button(tr("Сбросить оформление")).clicked()
                                         {
                                             self.theme = Theme::System;
                                             self.zoom = 100;
@@ -376,7 +413,7 @@ impl Settings {
                         "Параметры не найдены",
                         "Попробуйте название настройки, например «тема» или «масштаб».",
                         |ui| {
-                            if ui.button("Очистить поиск").clicked() {
+                            if ui.button(tr("Очистить поиск")).clicked() {
                                 query.clear();
                             }
                         },

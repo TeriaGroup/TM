@@ -1,3 +1,4 @@
+use tm_windows::i18n::{fmt_tr, tr};
 mod topics;
 
 use eframe::egui::{self, Id, Key, Rect, RichText, Sense, Ui};
@@ -76,7 +77,7 @@ impl Help {
             egui::WidgetInfo::labeled(
                 egui::WidgetType::Button,
                 true,
-                format!("{key}: {value}. Пояснение"),
+                fmt_tr("{0}: {1}. Пояснение", &[key.to_string(), value.to_string()]),
             )
         });
         let card = || Card {
@@ -157,7 +158,7 @@ impl Help {
                 .input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
         let w = (ui.ctx().screen_rect().width() - 36.).clamp(100., 330.);
         if !close {
-            egui::Window::new("Справка по показателю")
+            egui::Window::new(tr("Справка по показателю"))
                 .id(Id::new("pinned-perf-help"))
                 .open(&mut open)
                 .default_pos(*pos)
@@ -172,11 +173,11 @@ impl Help {
                         .show(ui, |ui| card.show(ui, true));
                     ui.separator();
                     ui.horizontal_wrapped(|ui| {
-                        crate::appearance::copy_button(ui, id, "Копировать", || {
+                        crate::appearance::copy_button(ui, id, tr("Копировать"), || {
                             card.text()
                         });
                         ui.label(
-                            RichText::new("Значение при открытии · Esc — закрыть")
+                            RichText::new(tr("Значение при открытии · Esc — закрыть"))
                                 .small()
                                 .weak(),
                         );
@@ -206,20 +207,19 @@ fn context(kind: Kind, key: &str, value: &str, s: &Snapshot) -> String {
         let mut facts = Vec::new();
         for g in &s.paging.gpus {
             if g.integrated == Some(true) {
-                facts.push(format!("Встроенная графика: {}.", g.name));
+                facts.push(fmt_tr("Встроенная графика: {0}.", &[g.name.clone()]));
             }
             if let Some(n) = g.dedicated_system.filter(|n| *n > 0) {
-                facts.push(format!(
-                    "Для {} драйвер подтверждает выделение {} системной ОЗУ при загрузке.",
-                    g.name,
-                    bytes(n)
+                facts.push(fmt_tr(
+                    "Для {0} драйвер подтверждает выделение {1} системной ОЗУ при загрузке.",
+                    &[g.name.clone(), bytes(n)],
                 ));
             } else if g.integrated == Some(true) && g.dedicated_video > 0 {
-                facts.push(format!("Для графики выделено {} видеопамяти. У встроенного GPU она обычно берётся из ОЗУ. Точную долю в общем резерве {} Windows не раскрывает.",bytes(g.dedicated_video),value));
+                facts.push(fmt_tr("Для графики выделено {0} видеопамяти. У встроенного GPU она обычно берётся из ОЗУ. Точную долю в общем резерве {1} Windows не раскрывает.", &[bytes(g.dedicated_video), value.to_string()]));
             }
         }
         if facts.is_empty() {
-            facts.push("Windows не сообщила, какая часть резерва выделена графике.".into());
+            facts.push(tr("Windows не сообщила, какая часть резерва выделена графике.").into());
         }
         if let Some(r) = s.resources.iter().find(|r| r.kind == Kind::Memory)
             && let Some((_, installed)) = r.details.iter().find(|(k, _)| k == "Установлено")
@@ -227,9 +227,9 @@ fn context(kind: Kind, key: &str, value: &str, s: &Snapshot) -> String {
         {
             facts.insert(
                 0,
-                format!(
-                    "Установлено {installed}; Windows доступно {}.",
-                    Unit::Bytes.format(Some(usable))
+                fmt_tr(
+                    "Установлено {0}; Windows доступно {1}.",
+                    &[installed.to_string(), Unit::Bytes.format(Some(usable))],
                 ),
             );
         }
@@ -238,22 +238,25 @@ fn context(kind: Kind, key: &str, value: &str, s: &Snapshot) -> String {
     if matches!(key, "Выделено" | "Запас до лимита")
         && let (Some(used), Some(max)) = (s.paging.commit, s.paging.limit)
     {
-        return format!(
-            "Сейчас до предела остаётся {}. Фактическое место на диске показано во вкладке «Файл подкачки».",
-            bytes(max.saturating_sub(used))
+        return fmt_tr(
+            "Сейчас до предела остаётся {0}. Фактическое место на диске показано во вкладке «Файл подкачки».",
+            &[bytes(max.saturating_sub(used))],
         );
     }
     if key == "Доступно" && kind == Kind::Memory {
-        return "В это число входит память в ожидании: в ней ещё есть полезные данные, но Windows может быстро отдать её программе.".into();
+        return tr("В это число входит память в ожидании: в ней ещё есть полезные данные, но Windows может быстро отдать её программе.").into();
     }
     if key == "Температура" && kind == Kind::Cpu && value == "—" {
-        return "Проверьте состояние службы TM на вкладке «Датчики». Термозоны ACPI показаны отдельно.".into();
+        return tr(
+            "Проверьте состояние службы TM на вкладке «Датчики». Термозоны ACPI показаны отдельно.",
+        )
+        .into();
     }
     if key == "Файл подкачки" && kind == Kind::Disk && value == "Да" {
-        return "Кнопка «Разобрать подкачку» откроет активные файлы на этом диске.".into();
+        return tr("Кнопка «Разобрать подкачку» откроет активные файлы на этом диске.").into();
     }
     if value == "—" {
-        "Источник не вернул показание. Прочерк не означает ноль.".into()
+        tr("Источник не вернул показание. Прочерк не означает ноль.").into()
     } else {
         String::new()
     }

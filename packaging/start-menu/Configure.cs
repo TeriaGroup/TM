@@ -9,7 +9,7 @@ using System.Text;
 using System.Windows.Forms;
 
 #if !CONTRACT
-[assembly: AssemblyTitle("TM — настройка личного ярлыка")]
+[assembly: AssemblyTitle("TM - personal shortcut setup")]
 #endif
 
 namespace TM.Setup {
@@ -43,7 +43,7 @@ namespace TM.Setup {
         }
         internal static void Apply(bool enable,List<Guid> owned,bool occupied,string package,Action<string> run) {
             if(enable) {
-                if(owned.Count==0 && occupied)throw new IOException("В личном меню уже есть свой ярлык «Диспетчер задач». Он сохранён без изменений.");
+                if(owned.Count==0 && occupied)throw new IOException("Your personal menu already has its own Task Manager shortcut. It is kept unchanged.");
                 run("/i \""+package+"\" TM_APPLY=1 /qb /norestart");
             } else foreach(var id in owned)run("/x "+id.ToString("B")+" /qb /norestart");
         }
@@ -54,7 +54,7 @@ namespace TM.Setup {
             try {
                 string pf=Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
                 string programs=Environment.GetFolderPath(Environment.SpecialFolder.Programs,Environment.SpecialFolderOption.DoNotVerify);
-                if(!Path.IsPathRooted(pf)||!Path.IsPathRooted(programs))throw new IOException("Windows не предоставила каталоги установки.");
+                if(!Path.IsPathRooted(pf)||!Path.IsPathRooted(programs))throw new IOException("Windows did not provide the installation folders.");
                 string link=Path.Combine(programs,@"System Tools\Task Manager.lnk");
                 string package=Path.Combine(pf,@"TM Task Manager\setup\TM-StartMenu.msi");
                 Apply(enable,PersonalProducts(),Occupied(link),package,arguments=>{
@@ -64,13 +64,13 @@ namespace TM.Setup {
                     using(var p=Process.Start(start)){p.WaitForExit();if(p.ExitCode!=0 && p.ExitCode!=3010)throw new Win32Exception(p.ExitCode);}
                 });
                 if((PersonalProducts().Count!=0)!=enable || enable && !File.Exists(link))
-                    throw new IOException("Не удалось подтвердить изменение личного ярлыка.");
-                MessageBox.Show(enable?"Личный ярлык «Диспетчер задач» теперь открывает TM.":
-                    Occupied(link)?"Ваш изменённый личный ярлык сохранён.":
-                    "Личный ярлык TM удалён. Системный режим запуска не изменился.","Запуск из меню «Пуск»",MessageBoxButtons.OK,MessageBoxIcon.Information);
+                    throw new IOException("Failed to confirm the personal shortcut change.");
+                MessageBox.Show(enable?"The personal Task Manager shortcut now opens TM.":
+                    Occupied(link)?"Your custom personal shortcut is kept.":
+                    "The TM personal shortcut was removed. The system launch mode is unchanged.","Start menu launch",MessageBoxButtons.OK,MessageBoxIcon.Information);
                 return 0;
             } catch(Exception e) {
-                MessageBox.Show("Не удалось применить режим «Пуска».\n\n"+e.Message,"Диспетчер задач TM",MessageBoxButtons.OK,MessageBoxIcon.Error);
+                MessageBox.Show("Failed to apply the Start menu mode.\n\n"+e.Message,"TM Task Manager",MessageBoxButtons.OK,MessageBoxIcon.Error);
                 return 1;
             }
         }

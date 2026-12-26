@@ -2,6 +2,7 @@ use super::Management;
 use super::jobs::{Action, Job, Kind};
 use super::table::{Cell, Row, bytes, draw, matches, percent, rate};
 use eframe::egui::{self, Ui};
+use tm_windows::i18n::{fmt_tr, tr};
 use tm_windows::{
     details::Record,
     management::{services, sessions},
@@ -71,7 +72,7 @@ impl Management {
                 }
             }
             if ui
-                .add_enabled(self.busy.is_none(), egui::Button::new("Открыть службы"))
+                .add_enabled(self.busy.is_none(), egui::Button::new(tr("Открыть службы")))
                 .clicked()
             {
                 self.run(Action::Console);
@@ -83,7 +84,7 @@ impl Management {
             if ui
                 .add_enabled(
                     process.is_some(),
-                    egui::Button::new("Перейти к подробностям"),
+                    egui::Button::new(tr("Перейти к подробностям")),
                 )
                 .clicked()
             {
@@ -127,7 +128,7 @@ impl Management {
                 },
                 |ui| {
                     if (pid.is_some() || !query.is_empty())
-                        && ui.button("Показать все службы").clicked()
+                        && ui.button(tr("Показать все службы")).clicked()
                     {
                         self.clear_search = true;
                         self.filter_pid = None;
@@ -179,16 +180,16 @@ impl Management {
                         });
                 }
                 Some(Ok(_)) => {
-                    ui.weak("Описание не задано.");
+                    ui.weak(tr("Описание не задано."));
                 }
                 Some(Err(e)) => {
                     ui.colored_label(
                         ui.visuals().warn_fg_color,
-                        format!("Не удалось прочитать описание: {e}"),
+                        fmt_tr("Не удалось прочитать описание: {0}", &[e.to_string()]),
                     );
                 }
                 None => {
-                    ui.weak("Читаем описание службы…");
+                    ui.weak(tr("Читаем описание службы…"));
                 }
             }
         }
@@ -267,7 +268,7 @@ impl Management {
                 "Подходящие сеансы не найдены.",
                 "",
                 |ui| {
-                    if !query.is_empty() && ui.button("Очистить поиск").clicked() {
+                    if !query.is_empty() && ui.button(tr("Очистить поиск")).clicked() {
                         self.clear_search = true;
                     }
                 },
@@ -309,14 +310,14 @@ impl Management {
         {
             ui.separator();
             ui.horizontal_wrapped(|ui| {
-                ui.strong(format!("Процессы пользователя {}", s.name));
+                ui.strong(fmt_tr("Процессы пользователя {0}", &[s.name.clone()]));
                 let process = records
                     .iter()
                     .find(|r| belongs_to(s, r) && self.user_process == Some(r.key));
                 if ui
                     .add_enabled(
                         process.is_some(),
-                        egui::Button::new("Перейти к подробностям"),
+                        egui::Button::new(tr("Перейти к подробностям")),
                     )
                     .clicked()
                 {
@@ -337,7 +338,7 @@ impl Management {
                 })
                 .collect();
             if rows.is_empty() {
-                ui.weak("В этом сеансе нет видимых процессов.");
+                ui.weak(tr("В этом сеансе нет видимых процессов."));
             }
             if let Some(key) = draw(
                 ui,

@@ -15,6 +15,23 @@ enum Theme {
     #[default]
     System,
 }
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum LanguageChoice {
+    #[default]
+    Auto,
+    Russian,
+    English,
+}
+impl LanguageChoice {
+    pub fn resolve(self) -> tm_windows::i18n::Lang {
+        match self {
+            Self::Auto => tm_windows::i18n::Lang::detect(),
+            Self::Russian => tm_windows::i18n::Lang::Ru,
+            Self::English => tm_windows::i18n::Lang::En,
+        }
+    }
+}
+use LanguageChoice as LangChoice;
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
 enum Rate {
     High,
@@ -46,6 +63,7 @@ pub struct Settings {
     pub shell: ShellPreferences,
     zoom: u16,
     compact: bool,
+    language: LangChoice,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -70,6 +88,7 @@ impl Default for Settings {
             shell: Default::default(),
             zoom: 100,
             compact: false,
+            language: LanguageChoice::Auto,
         }
     }
 }
@@ -150,6 +169,10 @@ impl Settings {
         });
     }
     pub fn apply(&self, ctx: &egui::Context, previous: Option<&Self>) {
+        if previous.is_none_or(|p| p.language != self.language) {
+            tm_windows::i18n::set(self.language.resolve());
+            ctx.request_repaint();
+        }
         if previous.is_none_or(|p| p.zoom != self.zoom) {
             ctx.set_zoom_factor(f32::from(self.zoom.clamp(80, 175)) / 100.);
         }

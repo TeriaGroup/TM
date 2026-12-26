@@ -70,7 +70,7 @@ impl Profile {
         )
     }
     pub fn info(self) -> (&'static str, &'static str) {
-        match self {
+        let texts = match self {
             Self::Integer => (
                 "ЦП · целые числа",
                 "Цепочки сдвигов и XOR. После каждых 16 384 шагов результат сверяется с эталоном.",
@@ -123,7 +123,8 @@ impl Profile {
                 "Диск · случайное чтение 4 КиБ",
                 "Псевдослучайный обход страниц по 4 КиБ со сверкой данных, без файлового кэша Windows. Один запрос за раз.",
             ),
-        }
+        };
+        (crate::i18n::tr(texts.0), crate::i18n::tr(texts.1))
     }
     pub fn rate(self, count: u64, elapsed: Duration) -> Option<String> {
         if elapsed.is_zero() || count == 0 {
@@ -137,6 +138,7 @@ impl Profile {
             Self::Random => (1., "IOPS"),
             _ => ((1 << 20) as f64, "МиБ/с"),
         };
+        let unit = crate::i18n::tr(unit);
         Some(format!(
             "{:.2} {unit}",
             count as f64 / elapsed.as_secs_f64() / scale
@@ -180,7 +182,7 @@ impl Config {
     fn ram_pairs(self, available: Option<u64>) -> Result<usize, String> {
         if !Self::SIZES.contains(&self.memory_mib) || !benchmark::fits(self.memory_mib, available) {
             return Err(format!(
-                "Нельзя выделить {} МиБ: выберите буфер не больше четверти доступной ОЗУ.",
+                "Нельзя выделить {0} МиБ: выберите буфер не больше четверти доступной ОЗУ.",
                 self.memory_mib
             ));
         }
@@ -265,7 +267,10 @@ pub fn run(
             match job {
                 Ok(handle) => handles.push(handle),
                 Err(e) => {
-                    outcome = Err(format!("Не удалось запустить поток ЦП: {e}"));
+                    outcome = Err(crate::i18n::fmt_tr(
+                        "Не удалось запустить поток ЦП: {0}",
+                        &[e.to_string()],
+                    ));
                     break;
                 }
             }

@@ -51,7 +51,8 @@ pub(super) struct Pool {
 impl Pool {
     pub fn new(r: &Renderer) -> Result<Self, String> {
         let bytecode = compile(include_bytes!("../vram.hlsl"), s!("exercise"), s!("cs_5_0"))?;
-        Self::create(&r.dev, blob(&bytecode)).map_err(|e| format!("Подготовка проверки VRAM: {e}"))
+        Self::create(&r.dev, blob(&bytecode))
+            .map_err(|e| crate::i18n::fmt_tr("Подготовка проверки VRAM: {0}", &[e.to_string()]))
     }
     fn create(dev: &ID3D11Device, bytecode: &[u8]) -> Win<Self> {
         let shader = output(|out| unsafe { dev.CreateComputeShader(bytecode, None, Some(out)) })?;
@@ -81,7 +82,7 @@ impl Pool {
     }
     pub fn allocate(&mut self, r: &Renderer, stop: &AtomicBool) -> Result<(), String> {
         let (_, view) = buffer(&r.dev, BLOCK_BYTES as u32, 16)
-            .map_err(|e| format!("Выделение блока VRAM: {e}"))?;
+            .map_err(|e| crate::i18n::fmt_tr("Выделение блока VRAM: {0}", &[e.to_string()]))?;
         let index = self.blocks.len();
         self.blocks.push(view);
         self.exercise(&r.ctx, index, 0, true, stop)
@@ -128,7 +129,12 @@ impl Pool {
                 {
                     std::thread::sleep(Duration::from_millis(1))
                 }
-                Err(e) => return Err(format!("GPU не завершил проверку блока {index}: {e}")),
+                Err(e) => {
+                    return Err(crate::i18n::fmt_tr(
+                        "GPU не завершил проверку блока {0}: {1}",
+                        &[index.to_string(), e.to_string()],
+                    ));
+                }
             }
         }
         let word = unsafe {
@@ -138,9 +144,9 @@ impl Pool {
         };
         if word != u32::MAX {
             let offset = index as u64 * BLOCK_BYTES + u64::from(word) * 4;
-            return Err(format!(
-                "Несовпадение данных VRAM: байт {offset:#x}, проход {}.",
-                epoch + 1
+            return Err(crate::i18n::fmt_tr(
+                "Несовпадение данных VRAM: байт {0}, проход {1}.",
+                &[format!("{offset:#x}"), (epoch + 1).to_string()],
             ));
         }
         Ok(())

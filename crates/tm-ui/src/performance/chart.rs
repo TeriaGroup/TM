@@ -1,6 +1,7 @@
 use super::{History, Theme};
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
 use std::time::Instant;
+use tm_windows::i18n::{fmt_tr, tr};
 use tm_windows::performance::{Series, Unit};
 
 pub(super) fn scale(unit: Unit, limit: Option<f64>, values: impl Iterator<Item = f64>) -> f64 {
@@ -99,14 +100,20 @@ impl Chart<'_> {
                     mean += (v - mean) / f64::from(n);
                 }
                 if n == 0 {
-                    format!("{}: нет замеров", s.label)
+                    fmt_tr(
+                        "{0}: нет замеров",
+                        &[tm_windows::i18n::translate(&s.label).into_owned()],
+                    )
                 } else {
-                    format!(
-                        "{}: мин. {} · сред. {} · макс. {} · замеров: {n}",
-                        s.label,
-                        s.unit.format(Some(min)),
-                        s.unit.format(Some(mean)),
-                        s.unit.format(Some(max))
+                    fmt_tr(
+                        "{0}: мин. {1} · сред. {2} · макс. {3} · замеров: {4}",
+                        &[
+                            tm_windows::i18n::translate(&s.label).into_owned(),
+                            s.unit.format(Some(min)),
+                            s.unit.format(Some(mean)),
+                            s.unit.format(Some(max)),
+                            n.to_string(),
+                        ],
                     )
                 }
             })
@@ -114,7 +121,7 @@ impl Chart<'_> {
             .join("\n")
     }
     fn tsv(&self) -> String {
-        let mut out = vec!["Секунд до конца окна\tПоказатель\tЗначение\tЕдиница".to_owned()];
+        let mut out = vec![tr("Секунд до конца окна\tПоказатель\tЗначение\tЕдиница").to_owned()];
         for (s, h) in &self.series {
             for &(t, v) in (*h).into_iter().flatten().filter(|(t, _)| self.visible(*t)) {
                 let val = v
@@ -135,7 +142,7 @@ impl Chart<'_> {
     }
     pub fn show(&self, ui: &mut Ui, height: f32) {
         let Some(&(series, _)) = self.series.first() else {
-            ui.weak("Нет рядов для графика");
+            ui.weak(tr("Нет рядов для графика"));
             return;
         };
         let (min, max) = self.range();
@@ -176,7 +183,7 @@ impl Chart<'_> {
             egui::WidgetInfo::labeled(
                 egui::WidgetType::Button,
                 true,
-                "График: статистика и копирование",
+                tr("График: статистика и копирование"),
             )
         });
         if response.has_focus() {
@@ -193,9 +200,9 @@ impl Chart<'_> {
         }
         let menu = |ui: &mut Ui| {
             ui.set_max_width(360.);
-            ui.strong(format!("За последние {:.0} с", self.span));
+            ui.strong(fmt_tr("За последние {0} с", &[format!("{:.0}", self.span)]));
             ui.label(self.statistics());
-            if ui.button("Копировать значения (TSV)").clicked() {
+            if ui.button(tr("Копировать значения (TSV)")).clicked() {
                 ui.ctx().copy_text(self.tsv());
                 ui.close();
             }
@@ -212,7 +219,7 @@ impl Chart<'_> {
             ui.painter().with_clip_rect(rect).text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
-                "Нет замеров",
+                tr("Нет замеров"),
                 egui::TextStyle::Small.resolve(ui.style()),
                 ui.visuals().weak_text_color(),
             );
@@ -224,12 +231,12 @@ impl Chart<'_> {
             let target = self.span * (1.0 - ((p.x - rect.left()) / rect.width()).clamp(0.0, 1.0));
             let mut tooltip = vec![if target < 0.5 {
                 if self.at.elapsed().as_secs() > 7 {
-                    "Конец снимка".into()
+                    tr("Конец снимка").into()
                 } else {
-                    "Сейчас".into()
+                    tr("Сейчас").into()
                 }
             } else {
-                format!("{target:.0} с назад")
+                fmt_tr("{0} с назад", &[format!("{target:.0}")])
             }];
             let pen = ui.painter().with_clip_rect(rect);
             pen.vline(

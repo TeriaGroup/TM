@@ -6,7 +6,7 @@
     <EnsureTable Id="RemoveRegistry"/>
     <Binary Id="SystemRoutePlanner" SourceFile="$(MenuGuard)"/>
     <CustomAction Id="PlanSystemTaskManager" BinaryRef="SystemRoutePlanner" DllEntry="PlanSystemTaskManager" Execute="immediate" Return="check"/>
-    <CustomAction Id="RejectOccupiedRoute" Error="Для диспетчера задач задана другая программа или фильтр запуска. Отключите системную замену TM в установщике или сначала отмените прежнюю замену."/>
+    <CustomAction Id="RejectOccupiedRoute" Error="Another program or launch filter is configured for the task manager. Turn off TM's system replacement in the installer, or undo the previous replacement first."/>
     <InstallExecuteSequence>
       <!-- Capture the original choice before the previous MSI is removed on major upgrade. -->
       <Custom Action="PlanSystemTaskManager" After="InstallValidate"/>
@@ -27,7 +27,7 @@
     <Component Id="HardwareService" Directory="SensorsDir" Guid="0CB5AA9A-CC3E-4AA9-B902-50811EC254AD">
       <File Id="SensorHost" Source="$(Stage)\sensors\TM.Hardware.exe" KeyPath="yes"/>
       <ServiceInstall Id="InstallSensorService" Name="TMHardwareSensors" DisplayName="TM Hardware Sensors"
-          Description="По запросу TM собирает показания датчиков и загрузку логических процессоров." Type="ownProcess"
+          Description="On request, TM collects sensor readings and logical processor load." Type="ownProcess"
           Account="LocalSystem" Start="auto" ErrorControl="normal" Vital="yes"/>
       <ServiceControl Id="RunSensorService" Name="TMHardwareSensors" Start="install" Stop="both" Remove="uninstall" Wait="yes"/>
     </Component>
@@ -35,7 +35,7 @@
       <!-- Windows Installer encodes Ctrl+Alt+T as (HOTKEYF_CONTROL | HOTKEYF_ALT) << 8 | VK_T. -->
       <Shortcut Id="StartTM" Name="TM Task Manager" Target="[#TaskManager]" WorkingDirectory="AppDir"
                 DisplayResourceDll="[#TaskManager]" DisplayResourceId="201" Hotkey="1620"
-                Description="Открыть диспетчер задач TM"/>
+                Description="Open TM Task Manager"/>
       <RemoveFolder Id="RemoveMenu" On="uninstall"/>
       <RegistryValue Root="HKLM" Key="Software\DUFA14\TM" Name="Installed" Type="integer" Value="1" KeyPath="yes"/>
     </Component>

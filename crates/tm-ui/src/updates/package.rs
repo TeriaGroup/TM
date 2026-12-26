@@ -8,6 +8,7 @@ use std::{
     time::Duration,
 };
 use tempfile::{Builder, TempPath};
+use tm_windows::i18n::fmt_tr;
 use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
 
 pub(super) fn cache(installed: &Path) -> io::Result<PathBuf> {
@@ -62,13 +63,14 @@ pub(super) struct Pending {
 
 impl Pending {
     pub fn download(api: &Github, release: Installer, dir: &Path) -> Result<Self, String> {
-        fs::create_dir_all(dir).map_err(|e| format!("Каталог обновлений недоступен: {e}"))?;
+        fs::create_dir_all(dir)
+            .map_err(|e| fmt_tr("Каталог обновлений недоступен: {0}", &[e.to_string()]))?;
         let mut file = Builder::new()
             .prefix(&format!("TM-Update-{VERSION}_"))
             .rand_bytes(12)
             .suffix(".exe")
             .tempfile_in(dir)
-            .map_err(|e| format!("Не удалось создать файл: {e}"))?;
+            .map_err(|e| fmt_tr("Не удалось создать файл: {0}", &[e.to_string()]))?;
         api.download(&release, file.as_file_mut())?;
         file.as_file().sync_all().map_err(|e| e.to_string())?;
         let path = file.into_temp_path();

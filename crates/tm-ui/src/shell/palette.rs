@@ -2,6 +2,7 @@ use super::{Page, Shell};
 use eframe::egui::{self, Context, Id, Key, Modifiers, RichText};
 use tm_core::ProcessKey;
 use tm_windows::details::Record;
+use tm_windows::i18n::{fmt_tr, tr};
 use tm_windows::performance::{Kind, Resource};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -168,7 +169,7 @@ impl Shell {
             if matches!(r.kind, Kind::Cpu | Kind::Gpu) {
                 add(
                     Destination::Profile,
-                    format!("Характеристики: {label}"),
+                    fmt_tr("Характеристики: {0}", &[label.to_string()]),
                     if r.kind == Kind::Cpu {
                         "cpu-z cpuz cpuid кэш плата bios процессор инструкции"
                     } else {
@@ -180,7 +181,7 @@ impl Shell {
                 Kind::Cpu => {
                     add(
                         Destination::Sensors,
-                        format!("Датчики: {label}"),
+                        fmt_tr("Датчики: {0}", &[label.to_string()]),
                         "cpu температура питание процессор цп",
                     );
                     add(
@@ -192,12 +193,12 @@ impl Shell {
                 Kind::Gpu => {
                     add(
                         Destination::Sensors,
-                        format!("Датчики: {label}"),
+                        fmt_tr("Датчики: {0}", &[label.to_string()]),
                         "gpu видеокарта температура hotspot напряжение vcore вентилятор",
                     );
                     add(
                         Destination::GraphicsTest,
-                        format!("3D-тест: {label}"),
+                        fmt_tr("3D-тест: {0}", &[label.to_string()]),
                         "3d графика производительность fps gpu cpu цп видеопамять бенчмарк",
                     );
                 }
@@ -369,7 +370,7 @@ impl Commands {
             ui.set_width((ctx.screen_rect().width() - 40.).clamp(1., 570.));
             let top = ui.next_widget_position().y;
             ui.horizontal(|ui| {
-                ui.heading("Команды");
+                ui.heading(tr("Команды"));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.small_button("Закрыть").clicked() {
                         dismiss = true;
@@ -451,7 +452,7 @@ impl Commands {
                 } else {
                     "Совпадений нет."
                 });
-                if !s.query.is_empty() && ui.button("Очистить запрос").clicked() {
+                if !s.query.is_empty() && ui.button(tr("Очистить запрос")).clicked() {
                     clear = true;
                 }
             }
@@ -561,13 +562,16 @@ impl Commands {
                 tm_fluent::keycap(ui, "Enter");
                 ui.small("открыть");
                 ui.label(
-                    RichText::new(format!("Найдено: {}", found.len()))
+                    RichText::new(fmt_tr("Найдено: {0}", &[found.len().to_string()]))
                         .small()
                         .weak(),
                 );
             });
             if s.scope == Scope::Processes && s.omitted > 0 {
-                ui.small(format!("Без времени запуска не показано: {}", s.omitted));
+                ui.small(fmt_tr(
+                    "Без времени запуска не показано: {0}",
+                    &[s.omitted.to_string()],
+                ));
             }
             if clear {
                 s.query.clear();

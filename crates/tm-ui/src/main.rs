@@ -1,4 +1,5 @@
 #![windows_subsystem = "windows"]
+use tm_windows::i18n::fmt_tr;
 
 mod appearance;
 mod dialogs;
@@ -62,7 +63,10 @@ impl Desktop {
             Ok(s) => (s.unwrap_or_default(), None),
             Err(e) => (
                 Settings::default(),
-                Some(format!("Не удалось прочитать настройки: {e}")),
+                Some(fmt_tr(
+                    "Не удалось прочитать настройки: {0}",
+                    &[e.to_string()],
+                )),
             ),
         };
         if error.is_some() {
@@ -162,7 +166,10 @@ impl Desktop {
         if let Some(path) = &self.path
             && let Err(e) = self.settings.save(path)
         {
-            self.error = Some(format!("Не удалось сохранить настройки: {e}"));
+            self.error = Some(fmt_tr(
+                "Не удалось сохранить настройки: {0}",
+                &[e.to_string()],
+            ));
         }
         self.saved = self.settings.clone();
     }
@@ -231,7 +238,10 @@ impl eframe::App for Desktop {
                 }
                 Err(e) => {
                     self.records.clear();
-                    self.shell.process_error = Some(format!("Не удалось получить процессы: {e}"));
+                    self.shell.process_error = Some(fmt_tr(
+                        "Не удалось получить процессы: {0}",
+                        &[e.to_string()],
+                    ));
                 }
             }
             self.snapshots.receive(
@@ -267,7 +277,10 @@ impl eframe::App for Desktop {
                 Page::Settings => match self.settings.show_filtered(ui, query, &mut self.updates) {
                     Ok(request) => elevate = request,
                     Err(e) => {
-                        self.error = Some(format!("Не удалось сохранить настройку запуска: {e}"))
+                        self.error = Some(fmt_tr(
+                            "Не удалось сохранить настройку запуска: {0}",
+                            &[e.to_string()],
+                        ))
                     }
                 },
                 Page::Performance => self.performance.show_filtered(ui, query),
@@ -386,7 +399,10 @@ fn main() {
     ) {
         Ok(true) => return,
         Ok(false) => None,
-        Err(e) => Some(format!("TM открыт без повышения прав: {e}")),
+        Err(e) => Some(fmt_tr(
+            "TM открыт без повышения прав: {0}",
+            &[e.to_string()],
+        )),
     };
     let _instance = match instance::Instance::claim() {
         Ok(Some(instance)) => instance,
@@ -431,10 +447,13 @@ fn main() {
 }
 fn report_failure(e: &str) {
     use windows_sys::{Win32::UI::WindowsAndMessaging::*, core::w};
-    let message: Vec<_> = format!("Не удалось открыть диспетчер задач.\n\n{e}")
-        .encode_utf16()
-        .chain(Some(0))
-        .collect();
+    let message: Vec<_> = fmt_tr(
+        "Не удалось открыть диспетчер задач.\n\n{0}",
+        &[e.to_string()],
+    )
+    .encode_utf16()
+    .chain(Some(0))
+    .collect();
     unsafe {
         MessageBoxW(
             std::ptr::null_mut(),

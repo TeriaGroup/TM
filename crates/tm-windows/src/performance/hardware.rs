@@ -42,9 +42,9 @@ pub(super) fn processor_counters(
         });
         if n == logical {
             let value = if min == max {
-                format!("{min:.0} МГц")
+                crate::i18n::localize_units(format!("{min:.0} МГц"))
             } else {
-                format!("{min:.0}–{max:.0} МГц")
+                crate::i18n::localize_units(format!("{min:.0}–{max:.0} МГц"))
             };
             r.add("Частоты логических процессоров по данным Windows", value);
         }

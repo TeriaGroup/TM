@@ -3,6 +3,7 @@ use std::{
     sync::mpsc::{Receiver, TryRecvError},
     time::{Duration, Instant},
 };
+use tm_windows::i18n::tr;
 use tm_windows::performance::{Resource, hotspot::Report};
 
 #[derive(Default)]
@@ -18,7 +19,7 @@ impl Tool {
         let busy = self.pending.is_some() || self.requested;
         ui.horizontal_wrapped(|ui| {
             let button = ui
-                .add_enabled(!busy, egui::Button::new("Проверить hotspot"))
+                .add_enabled(!busy, egui::Button::new(tr("Проверить hotspot")))
                 .on_hover_text("Запросить новый замер, даже если мониторинг на паузе.");
             if button.clicked() {
                 self.key.clone_from(&r.key);
@@ -27,7 +28,7 @@ impl Tool {
                 self.requested = true;
             }
             if self.key == r.key && busy {
-                ui.weak("Опрос датчиков…");
+                ui.weak(tr("Опрос датчиков…"));
             }
         });
         if self.key != r.key {
@@ -55,7 +56,7 @@ impl Tool {
                     ui.ctx().copy_text(text);
                 }
             } else {
-                ui.weak("Выбранная видеокарта больше не присутствует в ответе.");
+                ui.weak(tr("Выбранная видеокарта больше не присутствует в ответе."));
             }
         }
     }

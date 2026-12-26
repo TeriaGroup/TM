@@ -18,9 +18,9 @@ fn integer(pass: usize) -> Result<u64, String> {
         x ^= x << 17;
     }
     if x != MIX_RESULTS[i] {
-        return Err(format!(
-            "Целочисленный тест: получено {x:016X}, ожидалось {:016X}.",
-            MIX_RESULTS[i]
+        return Err(crate::i18n::fmt_tr(
+            "Целочисленный тест: получено {0}, ожидалось {1}.",
+            &[format!("{x:016X}"), format!("{:016X}", MIX_RESULTS[i])],
         ));
     }
     Ok(16384)
@@ -35,7 +35,10 @@ fn dot(values: &[f64]) -> Result<u64, String> {
         .sum();
     // Each group contains 0..255; all products and sums are exactly representable.
     if sum != 2_763_520. * (values.len() / 256) as f64 {
-        return Err(format!("Скалярное произведение: неверная сумма {sum}."));
+        return Err(crate::i18n::fmt_tr(
+            "Скалярное произведение: неверная сумма {0}.",
+            &[sum.to_string()],
+        ));
     }
     Ok(2 * values.len() as u64)
 }
@@ -60,8 +63,14 @@ fn matrix(pass: usize) -> Result<u64, String> {
             let j = j as i32;
             let expected = 1240 + (a - j) * 120 - 16 * a * j;
             if v != f64::from(expected) {
-                return Err(format!(
-                    "Матрица [{i},{j}]: получено {v}, ожидалось {expected}."
+                return Err(crate::i18n::fmt_tr(
+                    "Матрица [{0},{1}]: получено {2}, ожидалось {3}.",
+                    &[
+                        i.to_string(),
+                        j.to_string(),
+                        v.to_string(),
+                        expected.to_string(),
+                    ],
                 ));
             }
         }
@@ -91,7 +100,7 @@ fn sieve(flags: &mut [u8]) -> Result<u64, String> {
 fn words(count: usize) -> Result<Vec<u64>, String> {
     let mut buf = Vec::new();
     buf.try_reserve_exact(count)
-        .map_err(|e| format!("Выделение ОЗУ: {e}"))?;
+        .map_err(|e| crate::i18n::fmt_tr("Выделение ОЗУ: {0}", &[e.to_string()]))?;
     buf.resize(count, 0);
     Ok(buf)
 }
@@ -175,8 +184,13 @@ impl Host {
                     self.data[index]
                 };
                 if value != expected {
-                    return Err(format!(
-                        "ОЗУ: слово {index}, получено {value:016X}, ожидалось {expected:016X}."
+                    return Err(crate::i18n::fmt_tr(
+                        "ОЗУ: слово {0}, получено {1}, ожидалось {2}.",
+                        &[
+                            index.to_string(),
+                            format!("{value:016X}"),
+                            format!("{expected:016X}"),
+                        ],
                     ));
                 }
                 if self.profile == Profile::RamInvert {

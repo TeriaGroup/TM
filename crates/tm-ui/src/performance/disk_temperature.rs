@@ -1,6 +1,7 @@
 use super::help::Help;
 use eframe::egui::{self, Ui};
 use std::borrow::Cow;
+use tm_windows::i18n::tr;
 use tm_windows::performance::{Resource, Snapshot, diagnostics::DiskTemperatures};
 
 fn label(index: u16) -> Cow<'static, str> {
@@ -24,10 +25,10 @@ pub(super) fn report(temps: &DiskTemperatures) -> impl Iterator<Item = String> +
 pub(super) fn show(ui: &mut Ui, disk: &Resource, help: &mut Help, snapshot: &Snapshot) {
     let temps = &disk.diagnostics.disk_temperatures;
     let Some(first) = temps.values().next() else {
-        ui.weak("Нет показаний температуры накопителя.");
+        ui.weak(tr("Нет показаний температуры накопителя."));
         return;
     };
-    ui.strong("Температуры накопителя");
+    ui.strong(tr("Температуры накопителя"));
     let same_source = temps.values().all(|t| t.source == first.source);
     egui::Grid::new(("disk-temperatures", &disk.key))
         .num_columns(2)

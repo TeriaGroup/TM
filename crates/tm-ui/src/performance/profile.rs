@@ -1,5 +1,6 @@
 use eframe::egui::{self, RichText, Ui};
 use std::borrow::Cow;
+use tm_windows::i18n::tr;
 use tm_windows::performance::{Kind, Resource};
 
 const GROUPS: &[&str] = &[
@@ -152,7 +153,14 @@ pub(super) fn report(r: &Resource) -> String {
         let mut items = fields.iter().filter(|f| f.group == group).peekable();
         if items.peek().is_some() {
             lines.push(format!("\r\n{group}"));
-            lines.extend(items.map(|f| format!("{}\t{}\t{}", f.label, f.value, f.source)));
+            lines.extend(items.map(|f| {
+                format!(
+                    "{}\t{}\t{}",
+                    tm_windows::i18n::translate(&f.label),
+                    f.value,
+                    f.source
+                )
+            }));
         }
     }
     if fields.is_empty() {
@@ -176,21 +184,29 @@ pub(super) fn show(ui: &mut Ui, r: &Resource) {
         );
     });
     if fields.is_empty() {
-        ui.label("Windows и драйвер не предоставили характеристики этого устройства.");
+        ui.label(tr(
+            "Windows и драйвер не предоставили характеристики этого устройства.",
+        ));
         return;
     }
-    ui.weak("Показаны данные выбранного устройства. Источник указан рядом со значением.");
+    ui.weak(tr(
+        "Показаны данные выбранного устройства. Источник указан рядом со значением.",
+    ));
     for &group in GROUPS {
         let mut rows = fields.iter().filter(|f| f.group == group).peekable();
         if rows.peek().is_none() {
             continue;
         }
         ui.add_space(7.);
-        ui.strong(group);
+        ui.strong(tm_windows::i18n::translate(group).into_owned());
         ui.separator();
         if ui.available_width() < 430. {
             for f in rows {
-                ui.weak(format!("{} · {}", f.label, f.source));
+                ui.weak(format!(
+                    "{} · {}",
+                    tm_windows::i18n::translate(&f.label),
+                    f.source
+                ));
                 ui.label(f.value.as_ref());
             }
         } else {
@@ -200,7 +216,7 @@ pub(super) fn show(ui: &mut Ui, r: &Resource) {
                 .max_col_width((ui.available_width() - 22.) * 0.5)
                 .show(ui, |ui| {
                     for f in rows {
-                        ui.label(f.label);
+                        ui.label(tm_windows::i18n::translate(&f.label).into_owned());
                         ui.vertical(|ui| {
                             ui.label(f.value.as_ref());
                             ui.label(RichText::new(f.source).small().weak());
@@ -211,6 +227,6 @@ pub(super) fn show(ui: &mut Ui, r: &Resource) {
         }
     }
     if r.kind == Kind::Gpu {
-        ui.weak("Штатные частоты и расчётная производительность отличаются от показаний датчиков. «Не определено» означает, что для этой видеокарты нет подтверждённых данных.");
+        ui.weak(tr("Штатные частоты и расчётная производительность отличаются от показаний датчиков. «Не определено» означает, что для этой видеокарты нет подтверждённых данных."));
     }
 }

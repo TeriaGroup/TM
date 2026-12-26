@@ -1,6 +1,7 @@
 use super::{Histories, History, Theme, chart_for, disk_temperature};
 use eframe::egui::{self, RichText, Ui};
 use std::{collections::HashMap, time::Instant};
+use tm_windows::i18n::{fmt_tr, tr};
 use tm_windows::performance::{
     Kind, Resource, Unit,
     diagnostics::{DiskTemperatures, Smart},
@@ -68,15 +69,15 @@ impl Views {
             _ => return Tab::Overview,
         };
         ui.horizontal_wrapped(|ui| {
-            tm_fluent::tab(ui, value, Tab::Overview, "Обзор");
+            tm_fluent::tab(ui, value, Tab::Overview, tr("Обзор"));
             if matches!(kind, Kind::Cpu | Kind::Gpu) {
-                tm_fluent::tab(ui, value, Tab::Profile, "Характеристики");
+                tm_fluent::tab(ui, value, Tab::Profile, tr("Характеристики"));
             }
-            tm_fluent::tab(ui, value, Tab::Sensors, tab);
+            tm_fluent::tab(ui, value, Tab::Sensors, tr(tab));
             if kind == Kind::Gpu {
-                tm_fluent::tab(ui, value, Tab::GraphicsTest, "3D-тест");
+                tm_fluent::tab(ui, value, Tab::GraphicsTest, tr("3D-тест"));
             } else if kind == Kind::Cpu {
-                tm_fluent::tab(ui, value, Tab::Stress, "Стресс-тесты ПК");
+                tm_fluent::tab(ui, value, Tab::Stress, tr("Стресс-тесты ПК"));
             }
         });
         ui.separator();
@@ -108,14 +109,16 @@ impl Views {
             }
         });
         ui.heading(if r.kind == Kind::Cpu {
-            "Датчики процессора"
+            tr("Датчики процессора")
         } else {
-            "Датчики видеокарты"
+            tr("Датчики видеокарты")
         });
         if r.kind == Kind::Gpu {
             self.hotspot.show(ui, r);
         }
-        ui.weak("Выберите показатель для графика. Источник указан рядом с замером.");
+        ui.weak(tr(
+            "Выберите показатель для графика. Источник указан рядом с замером.",
+        ));
         let (text, unit) = self.filters.entry(r.key.clone()).or_default();
         if !sensors.is_empty() || !text.is_empty() || unit.is_some() {
             ui.horizontal_wrapped(|ui| {
@@ -154,7 +157,7 @@ impl Views {
                 let units = egui::ComboBox::from_id_salt(("sensor-units", &r.key))
                     .selected_text(current)
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(unit, None, "Все величины");
+                        ui.selectable_value(unit, None, tr("Все величины"));
                         for (u, name) in types {
                             if Some(u) == *unit || sensors.iter().any(|s| s.series.unit == u) {
                                 ui.selectable_value(unit, Some(u), name);
@@ -198,7 +201,7 @@ impl Views {
                         .size(26.)
                         .strong(),
                 );
-                ui.label(&series.label);
+                ui.label(tm_windows::i18n::translate(&series.label).into_owned());
             });
             chart_for(h, r, &[series], at, span, Theme::for_ui(r.kind, ui), grid).show(ui, 106.);
             if let Some((n, values)) = h
@@ -207,8 +210,15 @@ impl Views {
                 .and_then(|points| window_stats(points, at, span))
             {
                 let [min, mean, max] = values.map(|v| series.unit.format(Some(v)));
-                ui.weak(format!(
-                    "За {span} с · мин. {min} · сред. {mean} · макс. {max} · замеров: {n}"
+                ui.weak(fmt_tr(
+                    "За {0} с · мин. {1} · сред. {2} · макс. {3} · замеров: {4}",
+                    &[
+                        span.to_string(),
+                        min.clone(),
+                        mean.clone(),
+                        max.clone(),
+                        n.to_string(),
+                    ],
                 ));
             }
         } else if rows.is_empty() {
@@ -218,7 +228,9 @@ impl Views {
                 "Нет датчиков по выбранным условиям."
             });
         } else if !selected.is_empty() {
-            ui.weak("Для выбранного графика нет свежего замера. Можно выбрать другой датчик.");
+            ui.weak(tr(
+                "Для выбранного графика нет свежего замера. Можно выбрать другой датчик.",
+            ));
         }
         ui.add_space(4.);
         let compact = ui.available_width() < 360.;
@@ -235,7 +247,10 @@ impl Views {
                 for s in rows {
                     let m = &s.series;
                     if ui
-                        .selectable_label(*selected == m.key, &m.label)
+                        .selectable_label(
+                            *selected == m.key,
+                            tm_windows::i18n::translate(&m.label).into_owned(),
+                        )
                         .on_hover_text(s.source)
                         .clicked()
                     {
@@ -249,7 +264,7 @@ impl Views {
                 }
             });
         if compact && let Some(s) = current {
-            ui.weak(format!("Источник: {}", s.source));
+            ui.weak(fmt_tr("Источник: {0}", &[s.source.to_string()]));
         }
         let has = |prefix: &str| {
             sensors.iter().any(|s| {
@@ -279,24 +294,31 @@ impl Views {
                         && s.series.unit == tm_windows::performance::Unit::Volts
                 })
             {
-                missing.push("напряжение разъёма питания");
+                missing.push(tr("напряжение разъёма питания"));
             }
         } else {
             if !has("-power") {
-                missing.push("мощность CPU");
+                missing.push(tr("мощность CPU"));
             }
             if !has("-temp") && !has("-tdie") {
-                missing.push("температура пакета");
+                missing.push(tr("температура пакета"));
             }
             if !has("ccd") && r.model.to_ascii_lowercase().contains("amd") {
-                missing.push("температуры отдельных CCD");
+                missing.push(tr("температуры отдельных CCD"));
             }
         }
         if !missing.is_empty() {
             ui.separator();
-            ui.label(format!("Нет показаний: {}.", missing.join(", ")));
-            ui.weak(if r.kind==Kind::Gpu{"Набор каналов зависит от платы и драйвера. Вход 12 В показывается только по датчику разъёма."}
-                else{"Показаны только те каналы, для которых получен замер процессора."});
+            ui.label(fmt_tr(
+                "Нет показаний: {0}.",
+                &[missing
+                    .iter()
+                    .map(|m| tr(*m).to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")],
+            ));
+            ui.weak(if r.kind==Kind::Gpu{tr("Набор каналов зависит от платы и драйвера. Вход 12 В показывается только по датчику разъёма.")}
+                else{tr("Показаны только те каналы, для которых получен замер процессора.")});
         }
         if !r.diagnostics.gpu_thermal_note.is_empty() && r.diagnostics.get("gpu-hotspot").is_none()
         {
@@ -305,7 +327,10 @@ impl Views {
         if !r.diagnostics.collector.is_empty() {
             ui.weak(r.diagnostics.collector);
         }
-        ui.weak(format!("Возраст снимка: {} с", at.elapsed().as_secs()));
+        ui.weak(fmt_tr(
+            "Возраст снимка: {0} с",
+            &[at.elapsed().as_secs().to_string()],
+        ));
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_secs(1));
     }
@@ -369,7 +394,9 @@ pub(super) fn smart(
         ui.label(r.diagnostics.smart_note.unwrap_or(
             "Ждём ответа накопителя. Если диск или контроллер не передаёт SMART, замера не будет.",
         ));
-        ui.weak("Отсутствие журнала не означает, что диск исправен или неисправен.");
+        ui.weak(tr(
+            "Отсутствие журнала не означает, что диск исправен или неисправен.",
+        ));
         ui.separator();
         disk_temperature::show(ui, r, help, snapshot);
         return;
@@ -379,8 +406,8 @@ pub(super) fn smart(
             Some(true) => {
                 ui.colored_label(ui.visuals().warn_fg_color, "Есть предупреждение устройства")
             }
-            Some(false) => ui.strong("Устройство не сообщает критических предупреждений"),
-            None => ui.label("Статус предупреждений неизвестен"),
+            Some(false) => ui.strong(tr("Устройство не сообщает критических предупреждений")),
+            None => ui.label(tr("Статус предупреждений неизвестен")),
         };
         crate::appearance::copy_button(
             ui,
@@ -389,10 +416,12 @@ pub(super) fn smart(
             || smart_report(s, &r.diagnostics.disk_temperatures),
         );
     });
-    ui.weak(format!(
-        "{} · замер {} с назад",
-        s.source,
-        s.sampled.elapsed().as_secs()
+    ui.weak(fmt_tr(
+        "{0} · замер {1} с назад",
+        &[
+            s.source.to_string(),
+            s.sampled.elapsed().as_secs().to_string(),
+        ],
     ));
     ui.ctx()
         .request_repaint_after(std::time::Duration::from_secs(1));
@@ -412,8 +441,8 @@ pub(super) fn smart(
         });
     if !s.attributes.is_empty() {
         ui.separator();
-        ui.strong("Атрибуты ATA");
-        ui.weak("Названия типовые. Единицы RAW зависят от производителя; нормализованное значение не является процентом здоровья.");
+        ui.strong(tr("Атрибуты ATA"));
+        ui.weak(tr("Названия типовые. Единицы RAW зависят от производителя; нормализованное значение не является процентом здоровья."));
         egui::ScrollArea::horizontal()
             .id_salt(("smart-raw", &r.key))
             .show(ui, |ui| {

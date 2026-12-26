@@ -7,6 +7,7 @@ use eframe::egui::*;
 use egui_extras::{Column, TableBuilder};
 use tm_core::ProcessKey;
 use tm_windows::details::{Group, Record};
+use tm_windows::i18n::{fmt_tr, tr};
 
 pub(super) enum Jump {
     Details(ProcessKey),
@@ -148,7 +149,7 @@ fn numeric_cell(ui: &mut Ui, f: Field, value: &str, r: &Record, usage: &Usage) {
                     ui.label(help);
                 }
                 if usage.partial(f) && usage.value(f).is_some() {
-                    ui.label("* Есть замеры не для всей группы.");
+                    ui.label(tr("* Есть замеры не для всей группы."));
                 }
             });
     });
@@ -330,7 +331,7 @@ fn column_menu(ui: &mut Ui, state: &mut TableState, details: bool) {
                 }
             }
             if n == 0 {
-                ui.weak("Столбцы не найдены.");
+                ui.weak(tr("Столбцы не найдены."));
                 if ui.small_button("Очистить поиск столбцов").clicked() {
                     state.column_search.clear();
                 }
@@ -352,8 +353,9 @@ fn command(
         })
         .inner;
     response
-        .on_disabled_hover_text(format!(
-            "{name}: выберите один процесс, для которого доступна эта команда."
+        .on_disabled_hover_text(fmt_tr(
+            "{0}: выберите один процесс, для которого доступна эта команда.",
+            &[name.to_string()],
         ))
         .on_hover_text(format!("{name} ({shortcut})"))
         .clicked()
@@ -389,14 +391,14 @@ pub(super) fn show(
         (!details && !waiting && error.is_none() && state.columns.contains(&Field::GpuDedicated))
             .then(|| {
                 let adapter = totals.header(Field::GpuDedicated).unwrap_or_default();
-                format!(
-                    "Видеопамять: на GPU {adapter} · по процессам {}",
-                    listing.process_vram_label()
+                fmt_tr(
+                    "Видеопамять: на GPU {0} · по процессам {1}",
+                    &[adapter, listing.process_vram_label()],
                 )
             });
     let vram_tooltip = |ui: &mut Ui, comparison: &str| {
         ui.label(comparison);
-        ui.label(format!("Есть показания у {} из {} процессов в списке. Фильтр меняет только сумму по процессам. * — данные неполные.", listing.vram_reported, listing.matched));
+        ui.label(fmt_tr("Есть показания у {0} из {1} процессов в списке. Фильтр меняет только сумму по процессам. * — данные неполные.", &[listing.vram_reported.to_string(), listing.matched.to_string()]));
         if let Some(help) = Field::GpuDedicated.help() {
             ui.label(help);
         }
@@ -452,7 +454,7 @@ pub(super) fn show(
                 ui.horizontal_centered(|ui| {
                     ui.add_space(8.);
                     if ui
-                        .add_enabled(inspect.is_some(), Button::new("Ресурсы…"))
+                        .add_enabled(inspect.is_some(), Button::new(tr("Ресурсы…")))
                         .on_hover_text("Ресурсы выбранной строки и видеокарты (Enter)")
                         .on_disabled_hover_text(
                             "Выберите процесс, для которого Windows сообщает время запуска.",
@@ -462,7 +464,7 @@ pub(super) fn show(
                         state.inspector = inspect;
                     }
                     if ui
-                        .add_enabled(branch_target.is_some(), Button::new("Ветка"))
+                        .add_enabled(branch_target.is_some(), Button::new(tr("Ветка")))
                         .on_hover_text(
                             "Показать в «Сведениях» этот процесс и всех его потомков (Ctrl+T)",
                         )
@@ -480,12 +482,15 @@ pub(super) fn show(
                         && state.filter == super::rows::QuickFilter::All
                     {
                         if state.branch.is_some() {
-                            format!("В ветке: {}", listing.matched)
+                            fmt_tr("В ветке: {0}", &[listing.matched.to_string()])
                         } else {
-                            format!("Процессов: {}", listing.matched)
+                            fmt_tr("Процессов: {0}", &[listing.matched.to_string()])
                         }
                     } else {
-                        format!("Найдено: {} из {}", listing.matched, listing.total)
+                        fmt_tr(
+                            "Найдено: {0} из {1}",
+                            &[listing.matched.to_string(), listing.total.to_string()],
+                        )
                     };
                     ui.add(Label::new(RichText::new(&msg).weak()).truncate())
                         .on_hover_text(msg);
@@ -608,39 +613,39 @@ pub(super) fn show(
                             state.analysis.open = true;
                             ui.close();
                         }
-                        ui.menu_button("Выбрать столбцы", |ui| {
+                        ui.menu_button(tr("Выбрать столбцы"), |ui| {
                             column_menu(ui, state, details)
                         });
-                        ui.menu_button("Наборы столбцов", |ui| {
+                        ui.menu_button(tr("Наборы столбцов"), |ui| {
                             super::workspace::profiles(ui, state, details)
                         });
                         ui.menu_button("Ширина и оформление", |ui| {
-                            if ui.button("Все столбцы по содержимому").clicked()
+                            if ui.button(tr("Все столбцы по содержимому")).clicked()
                             {
                                 super::workspace::fit_all(ui, state, &listing, records, details);
                                 ui.close();
                             }
-                            if ui.button("Вернуть автоматические размеры").clicked()
+                            if ui.button(tr("Вернуть автоматические размеры")).clicked()
                             {
                                 state.view.widths.clear();
                                 ui.close();
                             }
-                            ui.checkbox(&mut state.view.heat, "Подсветка нагрузки");
-                            ui.checkbox(&mut state.view.stripes, "Чередовать фон строк");
-                            ui.checkbox(&mut state.view.boundaries, "Разделители столбцов");
+                            ui.checkbox(&mut state.view.heat, tr("Подсветка нагрузки"));
+                            ui.checkbox(&mut state.view.stripes, tr("Чередовать фон строк"));
+                            ui.checkbox(&mut state.view.boundaries, tr("Разделители столбцов"));
                             ui.checkbox(
                                 &mut state.view.follow,
-                                "Удерживать выбранный процесс в поле зрения",
+                                tr("Удерживать выбранный процесс в поле зрения"),
                             );
                         });
                         let mut pins = state.pins_only;
-                        if ui.checkbox(&mut pins, "Только закладки").changed() {
+                        if ui.checkbox(&mut pins, tr("Только закладки")).changed() {
                             state.only_pins(pins);
                         }
                         if ui
                             .add_enabled(
                                 listing.matched > 0,
-                                Button::new("Копировать таблицу с заголовками"),
+                                Button::new(tr("Копировать таблицу с заголовками")),
                             )
                             .clicked()
                         {
@@ -673,7 +678,7 @@ pub(super) fn show(
                             }
                         });
                         if !details {
-                            ui.checkbox(&mut state.grouped, "Группировать по типу");
+                            ui.checkbox(&mut state.grouped, tr("Группировать по типу"));
                             if menu_item(ui, "Развернуть всё", true) {
                                 state.expand_all(records);
                             }
@@ -739,7 +744,10 @@ pub(super) fn show(
                     .button("Выйти из ветки")
                     .on_hover_text("Искать среди всех процессов с текущими фильтрами")
                     .clicked();
-                let title = format!("Ветка: {} · PID {}", branch.name, branch.key.pid);
+                let title = fmt_tr(
+                    "Ветка: {0} · PID {1}",
+                    &[branch.name.clone(), branch.key.pid.to_string()],
+                );
                 ui.add(Label::new(&title).truncate()).on_hover_text(&title);
                 exit
             })
@@ -842,21 +850,21 @@ pub(super) fn show(
         ui.vertical_centered(|ui| {
             if let Some(reason) = error {
                 ui.colored_label(ui.visuals().error_fg_color, reason);
-                if ui.button("Повторить").clicked() {
+                if ui.button(tr("Повторить")).clicked() {
                     actions.push(Action::Refresh);
                 }
                 return;
             }
             if !waiting && state.branch.is_some() && listing.total == 0 {
-                ui.weak("Исходного процесса больше нет в текущем снимке.");
+                ui.weak(tr("Исходного процесса больше нет в текущем снимке."));
                 return;
             }
             if let Some(field) = state.query_error() {
                 ui.colored_label(
                     ui.visuals().warn_fg_color,
-                    format!("Проверьте выражение фильтра «{field}»."),
+                    fmt_tr("Проверьте выражение фильтра «{0}».", &[field.to_string()]),
                 );
-                if ui.button("Очистить поиск").clicked() {
+                if ui.button(tr("Очистить поиск")).clicked() {
                     query.clear();
                 }
                 return;
@@ -877,7 +885,7 @@ pub(super) fn show(
                 && (!query.is_empty()
                     || state.pins_only
                     || state.filter != super::rows::QuickFilter::All)
-                && ui.button("Снять фильтры").clicked()
+                && ui.button(tr("Снять фильтры")).clicked()
             {
                 query.clear();
                 state.only_pins(false);
@@ -916,7 +924,10 @@ pub(super) fn show(
             WidgetType::Other,
             true,
             if let Some(r) = active {
-                format!("Список процессов: {}, PID {}.", r.display_name, r.key.pid)
+                fmt_tr(
+                    "Список процессов: {0}, PID {1}.",
+                    &[r.display_name.clone(), r.key.pid.to_string()],
+                )
             } else {
                 "Список процессов. Стрелки выбирают строку.".into()
             },
@@ -1118,7 +1129,7 @@ pub(super) fn show(
                                 super::workspace::column_actions(
                                     ui, state, f, &listing, records, details,
                                 );
-                                ui.menu_button("Выбрать столбцы", |ui| {
+                                ui.menu_button(tr("Выбрать столбцы"), |ui| {
                                     column_menu(ui, state, details)
                                 });
                             });
@@ -1256,7 +1267,10 @@ pub(super) fn show(
                                                         WidgetInfo::labeled(
                                                             WidgetType::Button,
                                                             true,
-                                                            format!("Ветвь {}", r.display_name),
+                                                            fmt_tr(
+                                                                "Ветвь {0}",
+                                                                &[r.display_name.clone()],
+                                                            ),
                                                         )
                                                     });
                                                     if toggle
@@ -1401,12 +1415,15 @@ pub(super) fn show(
                                                     state.toggle_pin(r.key);
                                                     ui.close();
                                                 }
-                                                ui.menu_button("Копировать", |ui| {
+                                                ui.menu_button(tr("Копировать"), |ui| {
                                                     if let Some((k, f)) = state.menu_field
                                                         && k == r.key
                                                         && menu_item(
                                                             ui,
-                                                            &format!("Значение: {}", f.title()),
+                                                            &fmt_tr(
+                                                                "Значение: {0}",
+                                                                &[f.title().to_string()],
+                                                            ),
                                                             true,
                                                         )
                                                     {

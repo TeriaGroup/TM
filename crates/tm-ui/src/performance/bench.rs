@@ -15,6 +15,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
+use tm_windows::i18n::tr;
 use tm_windows::performance::{
     Resource, Unit,
     benchmark::{self, Failure, Mode, Operation, Placement, Update},
@@ -64,7 +65,7 @@ impl Bench {
         }
         let r = self.run.as_ref()?;
         Some(if r.stop.load(Ordering::Relaxed) {
-            "Остановка…"
+            tr("Остановка…")
         } else {
             &self.current.as_ref()?.phase
         })
@@ -186,7 +187,7 @@ impl Bench {
             self.scenarios.show(ui, &mut self.settings.mib);
             return;
         }
-        ui.heading("Скорость памяти и кэша");
+        ui.heading(tr("Скорость памяти и кэша"));
         if let Some((_, rate)) = memory.details.iter().find(|(k, _)| k == "Скорость") {
             ui.label(format!("Настройка модулей: {rate} (SMBIOS). Тест измеряет чтение, запись и копирование в ГиБ/с, задержку — в нс."));
         } else {
@@ -294,9 +295,9 @@ impl Bench {
                     .add_enabled(
                         !stopping,
                         egui::Button::new(if stopping {
-                            "Остановка…"
+                            tr("Остановка…")
                         } else {
-                            "Остановить"
+                            tr("Остановить")
                         }),
                     )
                     .clicked()
@@ -310,9 +311,9 @@ impl Bench {
             } else if tm_fluent::accent_button(
                 ui,
                 if self.current.is_some() {
-                    "Запустить снова"
+                    tr("Запустить снова")
                 } else {
-                    "Запустить тест"
+                    tr("Запустить тест")
                 },
                 fits,
             )

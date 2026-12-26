@@ -55,9 +55,9 @@ pub(super) fn identity(key: ProcessKey) -> io::Result<(OwnedHandle, String)> {
     match unsafe { WaitForSingleObject(handle.as_raw_handle(), 0) } {
         WAIT_TIMEOUT => (),
         WAIT_OBJECT_0 => {
-            return Err(io::Error::other(
+            return Err(io::Error::other(crate::i18n::tr(
                 "Выбранный экземпляр процесса уже завершён.",
-            ));
+            )));
         }
         _ => return Err(io::Error::last_os_error()),
     }
@@ -97,13 +97,14 @@ pub(super) fn identity(key: ProcessKey) -> io::Result<(OwnedHandle, String)> {
                 GetApplicationUserModelId(handle.as_raw_handle(), &mut n, id.as_mut_ptr())
             };
             if error == APPMODEL_ERROR_NO_APPLICATION {
-                return Err(io::Error::other(
+                return Err(io::Error::other(crate::i18n::tr(
                     "У этого процесса пакета нет отдельного идентификатора приложения. Выберите основной процесс программы.",
-                ));
+                )));
             }
             if error != ERROR_SUCCESS {
-                return Err(io::Error::other(format!(
-                    "Windows не предоставила идентификатор приложения пакета (код {error})."
+                return Err(io::Error::other(crate::i18n::fmt_tr(
+                    "Windows не предоставила идентификатор приложения пакета (код {0}).",
+                    &[error.to_string()],
                 )));
             }
             let text = id

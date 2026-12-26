@@ -34,7 +34,16 @@ namespace TM.Hardware {
                 else return new byte[0];
             }
         }
-        internal static void Publish(MemoryMappedViewAccessor view,EventWaitHandle notice,ref int sequence,ArraySegment<byte> bytes) {
+        static readonly System.Collections.Concurrent.ConcurrentDictionary<string,long> PublishedAt=
+        new System.Collections.Concurrent.ConcurrentDictionary<string,long>();
+    internal static void MarkPublished(string name) {
+        PublishedAt[name]=Now;
+    }
+    internal static long AgeMs(string name) {
+        long at;
+        return PublishedAt.TryGetValue(name,out at) ? Now-at : long.MaxValue;
+    }
+    internal static void Publish(MemoryMappedViewAccessor view,EventWaitHandle notice,ref int sequence,ArraySegment<byte> bytes) {
             // Odd: being written. Even, nonzero: complete. Signal only after committing the body.
             if(sequence==-2)sequence=0;
             view.Write(0,++sequence);

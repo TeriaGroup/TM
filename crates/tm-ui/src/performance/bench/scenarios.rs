@@ -1,6 +1,7 @@
 use super::*;
 use sha2::{Digest, Sha256};
 use tm_core::membench::{Config, ResultRow};
+use tm_windows::i18n::{fmt_tr, tr};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(in crate::performance) enum Test {
@@ -11,11 +12,12 @@ pub(in crate::performance) enum Test {
 }
 impl Test {
     pub fn title(self) -> &'static str {
-        match self {
+        let text = match self {
             Self::Standard => "Память и кэш",
             Self::Scaling => "Масштабирование памяти",
             Self::Hash => "ЦП: SHA-256",
-        }
+        };
+        tr(text)
     }
 }
 fn lanes(limit: usize) -> impl Iterator<Item = usize> {
@@ -76,7 +78,10 @@ fn measure(
                 if !benchmark::fits(mib, benchmark::available_bytes()) {
                     return Err(Failure::Memory);
                 }
-                send(Event::Phase(format!("Потоков: {n} · буфер {mib} МиБ")));
+                send(Event::Phase(fmt_tr(
+                    "Потоков: {0} · буфер {1} МиБ",
+                    &[n.to_string(), mib.to_string()],
+                )));
                 tm_core::membench::run_with_threads(
                     Config {
                         mode: Mode::Speed,
@@ -98,7 +103,10 @@ fn measure(
             let block = vec![0x5a; MIB];
             hash_pass(&block, 1, stop)?;
             for n in 1..=5 {
-                send(Event::Phase(format!("SHA-256 · замер {n} из 5")));
+                send(Event::Phase(fmt_tr(
+                    "SHA-256 · замер {0} из 5",
+                    &[n.to_string()],
+                )));
                 send(Event::Hash(hash_pass(&block, 32, stop)?));
             }
         }
@@ -121,7 +129,7 @@ impl Scenarios {
         self.result_for = Some((test, mib));
         self.hashes.clear();
         self.rows.clear();
-        self.phase = "Подготовка…".into();
+        self.phase = tr("Подготовка…").into();
         let (tx, rx) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let token = cancel.clone();
@@ -136,7 +144,7 @@ impl Scenarios {
                 ctx.request_repaint();
             }) {
             Ok(_) => self.job = Some(Job { cancel, rx }),
-            Err(e) => self.phase = format!("Не удалось запустить тест: {e}"),
+            Err(e) => self.phase = fmt_tr("Не удалось запустить тест: {0}", &[e.to_string()]),
         }
     }
     pub fn poll(&mut self) {
@@ -149,13 +157,13 @@ impl Scenarios {
                 Ok(Event::Memory(n, r)) => self.rows.push((n, r)),
                 Ok(Event::Hash(speed)) => self.hashes.push(speed),
                 Ok(Event::End(r)) => {
-                    self.phase = r.err().unwrap_or_else(|| "Тест завершён".into());
+                    self.phase = r.err().unwrap_or_else(|| tr("Тест завершён").into());
                     self.job = None;
                     break;
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    self.phase = "Поток измерения завершился без результата.".into();
+                    self.phase = tr("Поток измерения завершился без результата.").into();
                     self.job = None;
                     break;
                 }
@@ -176,8 +184,9 @@ impl Scenarios {
         };
         let mut out = format!("{}\n{}\n", test.title(), self.phase);
         if test == Test::Scaling {
-            out += &format!(
-                "Общий буфер: {mib} МиБ\nПотоки\tЧтение, ГиБ/с\tЗапись, ГиБ/с\tКопирование, ГиБ/с\tЗадержка, нс\n"
+            out += &fmt_tr(
+                "Общий буфер: {0} МиБ\nПотоки\tЧтение, ГиБ/с\tЗапись, ГиБ/с\tКопирование, ГиБ/с\tЗадержка, нс\n",
+                &[mib.to_string()],
             );
             for (n, r) in &self.rows {
                 out += &format!(
@@ -186,12 +195,12 @@ impl Scenarios {
                 );
             }
         } else {
-            out += "1 поток · блок 1 МиБ · 32 МиБ за замер\nЗамер\tSHA-256, МиБ/с\n";
+            out += tr("1 поток · блок 1 МиБ · 32 МиБ за замер\nЗамер\tSHA-256, МиБ/с\n");
             for (i, v) in self.hashes.iter().enumerate() {
                 out += &format!("{}\t{v:.2}\n", i + 1);
             }
             if let Some(v) = self.median() {
-                out += &format!("Медиана\t{v:.2}\n");
+                out += &fmt_tr("Медиана\t{0}\n", &[format!("{v:.2}")]);
             }
         }
         out
@@ -204,30 +213,30 @@ impl Scenarios {
                 .map(|n| n.to_string())
                 .collect::<Vec<_>>()
                 .join(", ");
-            ui.label(format!("Потоки: {steps}. На каждом шаге потоки делят один и тот же объём данных. Задержка — время зависимого обращения под нагрузкой."));
+            ui.label(fmt_tr("Потоки: {0}. На каждом шаге потоки делят один и тот же объём данных. Задержка — время зависимого обращения под нагрузкой.", &[steps]));
             ui.add_enabled_ui(idle, |ui| {
-                egui::ComboBox::from_label("Общий буфер")
-                    .selected_text(format!("{mib} МиБ"))
+                egui::ComboBox::from_label(tr("Общий буфер"))
+                    .selected_text(fmt_tr("{0} МиБ", &[mib.to_string()]))
                     .show_ui(ui, |ui| {
                         for n in SIZES {
-                            ui.selectable_value(mib, n, format!("{n} МиБ"));
+                            ui.selectable_value(mib, n, fmt_tr("{0} МиБ", &[n.to_string()]));
                         }
                     });
             });
         } else {
-            ui.label("Один поток хеширует данные в памяти: 5 замеров по 32 МиБ после прогрева. Результат — медиана в МиБ/с.");
+            ui.label(tr("Один поток хеширует данные в памяти: 5 замеров по 32 МиБ после прогрева. Результат — медиана в МиБ/с."));
         }
         if let Some(job) = &self.job {
             if ui
                 .add_enabled(
                     !job.cancel.load(Ordering::Relaxed),
-                    egui::Button::new("Остановить"),
+                    egui::Button::new(tr("Остановить")),
                 )
                 .clicked()
             {
                 job.cancel.store(true, Ordering::Relaxed);
             }
-        } else if ui.button("Запустить тест").clicked() {
+        } else if ui.button(tr("Запустить тест")).clicked() {
             self.start(ui.ctx().clone(), *mib);
         }
         if !self.has_report() {
@@ -235,9 +244,9 @@ impl Scenarios {
         }
         ui.strong(&self.phase);
         if self.test == Test::Scaling && !self.rows.is_empty() {
-            ui.label(format!(
-                "Результаты · буфер {} МиБ",
-                self.result_for.unwrap().1
+            ui.label(fmt_tr(
+                "Результаты · буфер {0} МиБ",
+                &[self.result_for.unwrap().1.to_string()],
             ));
             let points: Vec<_> = self
                 .rows
@@ -251,21 +260,21 @@ impl Scenarios {
                 .collect();
             let domain = [1., points.last().unwrap().0.max(2.)];
             ui.horizontal_wrapped(|ui| {
-                ui.colored_label(ui.visuals().hyperlink_color, "Чтение");
-                ui.colored_label(ui.visuals().warn_fg_color, "Запись");
-                ui.strong("Копирование");
-                ui.label("ГиБ/с");
+                ui.colored_label(ui.visuals().hyperlink_color, tr("Чтение"));
+                ui.colored_label(ui.visuals().warn_fg_color, tr("Запись"));
+                ui.strong(tr("Копирование"));
+                ui.label(tr("ГиБ/с"));
             });
             super::super::sample_plot::show(ui, &points, domain, f64::INFINITY, None, |v| {
-                format!("{} ГиБ/с", number(v, 2))
+                fmt_tr("{0} ГиБ/с", &[number(v, 2)])
             });
-            ui.label("Задержка, нс");
+            ui.label(tr("Задержка, нс"));
             super::super::sample_plot::show(ui, &latency, domain, f64::INFINITY, None, |v| {
-                format!("{} нс", number(v, 1))
+                fmt_tr("{0} нс", &[number(v, 1)])
             });
-            ui.weak(format!(
-                "По горизонтали: от 1 до {} потоков",
-                self.rows.last().unwrap().0
+            ui.weak(fmt_tr(
+                "По горизонтали: от 1 до {0} потоков",
+                &[self.rows.last().unwrap().0.to_string()],
             ));
             egui::ScrollArea::horizontal().show(ui, |ui| {
                 egui::Grid::new("scaling-results")
@@ -288,10 +297,13 @@ impl Scenarios {
         }
         if self.test == Test::Hash {
             if let Some(v) = self.median() {
-                ui.strong(format!("Медиана: {} МиБ/с", number(v, 2)));
+                ui.strong(fmt_tr("Медиана: {0} МиБ/с", &[number(v, 2)]));
             }
             for (i, v) in self.hashes.iter().enumerate() {
-                ui.label(format!("Замер {}: {} МиБ/с", i + 1, number(*v, 2)));
+                ui.label(fmt_tr(
+                    "Замер {0}: {1} МиБ/с",
+                    &[(i + 1).to_string(), number(*v, 2)],
+                ));
             }
         }
     }

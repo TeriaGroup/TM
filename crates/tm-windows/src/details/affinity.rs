@@ -87,14 +87,14 @@ fn live(h: &OwnedHandle, what: &str) -> io::Result<()> {
         WAIT_FAILED => Err(io::Error::last_os_error()),
         _ => Err(io::Error::new(
             io::ErrorKind::NotFound,
-            format!("{what} уже завершён."),
+            crate::i18n::fmt_tr("{0} уже завершён.", &[what.to_string()]),
         )),
     }
 }
 fn inconsistent() -> io::Error {
-    io::Error::other(
+    io::Error::other(crate::i18n::tr(
         "Данные Windows о группах и логических ЦП изменились или неполны. Обновите список.",
-    )
+    ))
 }
 fn multi_process() -> io::Error {
     io::Error::new(
@@ -292,8 +292,9 @@ pub fn apply(before: &Snapshot, desired: Binding) -> io::Result<Snapshot> {
         checked(unsafe { SetProcessAffinityMask(h.process.as_raw_handle(), desired.mask) })?;
     }
     let result = h.read(before.target).map_err(|e| {
-        io::Error::other(format!(
-            "Windows приняла изменение, но не удалось прочитать результат: {e}"
+        io::Error::other(crate::i18n::fmt_tr(
+            "Windows приняла изменение, но не удалось прочитать результат: {0}",
+            &[e.to_string()],
         ))
     })?;
     if result.current != desired {

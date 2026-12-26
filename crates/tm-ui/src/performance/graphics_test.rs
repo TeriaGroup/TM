@@ -9,6 +9,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
+use tm_windows::i18n::tr;
 use tm_windows::performance::{
     Kind, Resource, Snapshot, Unit,
     scene_bench::{self, Stage, Update, soak as stress},
@@ -273,11 +274,11 @@ impl Tool {
         }
     }
     pub fn show(&mut self, ui: &mut Ui, key: &str, live: &Snapshot, other_busy: bool) {
-        ui.heading("3D-тест системы");
+        ui.heading(tr("3D-тест системы"));
         ui.add_enabled_ui(self.job.is_none(), |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.selectable_value(&mut self.stress_mode, false, "Быстрый тест");
-                ui.selectable_value(&mut self.stress_mode, true, "Нагрузка и VRAM");
+                ui.selectable_value(&mut self.stress_mode, false, tr("Быстрый тест"));
+                ui.selectable_value(&mut self.stress_mode, true, tr("Нагрузка и VRAM"));
             })
         });
         if self.stress_mode {
@@ -303,9 +304,9 @@ impl Tool {
                 .add_enabled(
                     !stopping,
                     egui::Button::new(if stopping {
-                        "Остановка…"
+                        tr("Остановка…")
                     } else {
-                        "Остановить 3D-тест"
+                        tr("Остановить 3D-тест")
                     }),
                 )
                 .clicked()
@@ -317,9 +318,9 @@ impl Tool {
                 .add_enabled(
                     gpu.is_some() && self.job.is_none() && !other_busy,
                     egui::Button::new(if self.stress_mode {
-                        "Запустить нагрузку и проверку VRAM"
+                        tr("Запустить нагрузку и проверку VRAM")
                     } else {
-                        "Запустить 3D-тест"
+                        tr("Запустить 3D-тест")
                     }),
                 )
                 .clicked()
@@ -366,7 +367,7 @@ impl Tool {
                 }
             },
         );
-        if ui.button("Копировать отчёт 3D-теста").clicked() {
+        if ui.button(tr("Копировать отчёт 3D-теста")).clicked() {
             ui.ctx().copy_text(t.report());
         }
     }

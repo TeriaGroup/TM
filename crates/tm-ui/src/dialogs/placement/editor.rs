@@ -1,6 +1,7 @@
 use super::{Choice, Editor, Request, Target, describe, list_height};
 use eframe::egui::{self, Checkbox, Ui};
 use tm_windows::details::affinity::Core;
+use tm_windows::i18n::tr;
 
 impl Editor {
     pub(super) fn show(&mut self, ui: &mut Ui, start: f32, height: f32, choice: &mut Choice) {
@@ -12,7 +13,7 @@ impl Editor {
             if self.data.groups.len() > 1 {
                 ui.add_enabled_ui(editable, |ui| {
                     ui.horizontal_wrapped(|ui| {
-                        let label = ui.label("Группа ЦП:");
+                        let label = ui.label(tr("Группа ЦП:"));
                         let mut id = self.draft.group;
                         egui::ComboBox::from_id_salt(("affinity-group", self.data.target))
                             .selected_text(id.to_string())
@@ -28,7 +29,7 @@ impl Editor {
                 });
             }
             if matches!(self.data.target, Target::Thread(_)) {
-                ui.weak("Показана маска основной группы. Применение закрепит поток в одной выбранной группе.");
+                ui.weak(tr("Показана маска основной группы. Применение закрепит поток в одной выбранной группе."));
             }
         }
         let allowed = self.data.group(self.draft.group).unwrap().available;
@@ -72,7 +73,7 @@ impl Editor {
                 Target::Process(_) => "Изменить разрешённые ЦП для всего процесса",
                 Target::Thread(_) => "Изменить привязку только выбранного TID",
             };
-            if tm_fluent::accent_button(ui, "Применить", can_apply)
+            if tm_fluent::accent_button(ui, tr("Применить"), can_apply)
                 .on_hover_text(effect)
                 .clicked()
             {
@@ -85,9 +86,9 @@ impl Editor {
             if let Some(reason) = self.data.read_only {
                 ui.weak(reason);
             } else if self.applied {
-                ui.label("Подтверждено Windows");
+                ui.label(tr("Подтверждено Windows"));
             } else if self.draft.mask == 0 {
-                ui.weak("Выберите хотя бы один ЦП");
+                ui.weak(tr("Выберите хотя бы один ЦП"));
             } else {
                 ui.weak(format!("Выбрано ЦП: {}", self.draft.mask.count_ones()));
             }

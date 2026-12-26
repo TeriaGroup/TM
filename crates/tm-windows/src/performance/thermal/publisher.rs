@@ -1,6 +1,7 @@
 //! Only the TM publisher can produce these data. A reader requests a refresh by setting an event;
 //! neither the shared section nor the refresh event accepts a device command or address.
 use super::{Kind, Resource, Unit};
+use crate::i18n::tr;
 use crate::performance::{
     hotspot::{ServiceState, millis as now},
     memory::spd,
@@ -364,19 +365,19 @@ fn apply(rs: &mut [Resource], c: Channel, inventory: u64, now: u64) {
                 return;
             };
             let label = match (c.key.as_str(), u) {
-                ("power", Unit::Watts) => "Мощность пакета".into(),
-                ("cores-power", Unit::Watts) => "Мощность ядер (RAPL)".into(),
-                ("dram-power", Unit::Watts) => "Мощность DRAM (RAPL)".into(),
-                ("core-max", Unit::Celsius) => "Самое горячее ядро".into(),
+                ("power", Unit::Watts) => tr("Мощность пакета").into(),
+                ("cores-power", Unit::Watts) => tr("Мощность ядер (RAPL)").into(),
+                ("dram-power", Unit::Watts) => tr("Мощность DRAM (RAPL)").into(),
+                ("core-max", Unit::Celsius) => tr("Самое горячее ядро").into(),
                 (_, Unit::Celsius) if number("p-core-", 255).is_some() => {
                     format!("P-ядро {}", &c.key[7..])
                 }
                 (_, Unit::Celsius) if number("e-core-", 255).is_some() => {
                     format!("E-ядро {}", &c.key[7..])
                 }
-                ("temp", Unit::Celsius) => "Температура пакета".into(),
-                ("tdie", Unit::Celsius) => "Температура кристалла (Tdie)".into(),
-                ("tctl", Unit::Celsius) => "Управляющая температура (Tctl)".into(),
+                ("temp", Unit::Celsius) => tr("Температура пакета").into(),
+                ("tdie", Unit::Celsius) => tr("Температура кристалла (Tdie)").into(),
+                ("tctl", Unit::Celsius) => tr("Управляющая температура (Tctl)").into(),
                 (s, Unit::Celsius)
                     if s.strip_prefix("ccd-")
                         .and_then(|x| x.parse::<u8>().ok())

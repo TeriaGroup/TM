@@ -2,6 +2,7 @@ use super::rows::{Entry, Field, Listing, TableState, cell};
 use eframe::egui::{self, Ui};
 use serde::{Deserialize, Serialize};
 use tm_windows::details::Record;
+use tm_windows::i18n::{fmt_tr, tr};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -373,17 +374,17 @@ pub fn column_actions(
     details: bool,
 ) {
     ui.strong(f.title());
-    if ui.button("По содержимому").clicked() {
+    if ui.button(tr("По содержимому")).clicked() {
         s.view.set_width(f, fit(ui, f, l, rs, details));
         ui.close();
     }
-    if ui.button("Автоматическая ширина").clicked() {
+    if ui.button(tr("Автоматическая ширина")).clicked() {
         s.view.widths.retain(|(k, _)| *k != f);
         ui.close();
     }
     if let Some(i) = s.columns.iter().position(|k| *k == f) {
         if ui
-            .add_enabled(i > 1, egui::Button::new("Сразу после имени"))
+            .add_enabled(i > 1, egui::Button::new(tr("Сразу после имени")))
             .clicked()
         {
             s.columns.remove(i);
@@ -393,7 +394,7 @@ pub fn column_actions(
         if ui
             .add_enabled(
                 i > 0 && i + 1 < s.columns.len(),
-                egui::Button::new("В конец таблицы"),
+                egui::Button::new(tr("В конец таблицы")),
             )
             .clicked()
         {
@@ -404,7 +405,7 @@ pub fn column_actions(
         if ui
             .add_enabled(
                 i > 0 && s.columns.len() > 2,
-                egui::Button::new("Оставить только имя и этот столбец"),
+                egui::Button::new(tr("Оставить только имя и этот столбец")),
             )
             .clicked()
         {
@@ -414,7 +415,7 @@ pub fn column_actions(
             ui.close();
         }
         if ui
-            .add_enabled(i > 1, egui::Button::new("Сдвинуть влево"))
+            .add_enabled(i > 1, egui::Button::new(tr("Сдвинуть влево")))
             .clicked()
         {
             s.columns.swap(i, i - 1);
@@ -423,7 +424,7 @@ pub fn column_actions(
         if ui
             .add_enabled(
                 i > 0 && i + 1 < s.columns.len(),
-                egui::Button::new("Сдвинуть вправо"),
+                egui::Button::new(tr("Сдвинуть вправо")),
             )
             .clicked()
         {
@@ -432,7 +433,7 @@ pub fn column_actions(
         }
     }
     if ui
-        .add_enabled(f != Field::Name, egui::Button::new("Скрыть столбец"))
+        .add_enabled(f != Field::Name, egui::Button::new(tr("Скрыть столбец")))
         .clicked()
     {
         hide(s, f);
@@ -455,7 +456,11 @@ pub fn divider(
         .interact(grip, id, egui::Sense::click_and_drag())
         .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
     response.widget_info(|| {
-        egui::WidgetInfo::slider(true, actual.into(), format!("Ширина: {}", f.title()))
+        egui::WidgetInfo::slider(
+            true,
+            actual.into(),
+            fmt_tr("Ширина: {0}", &[f.title().to_string()]),
+        )
     });
     if response.is_pointer_button_down_on() && !response.has_focus() {
         response.request_focus();

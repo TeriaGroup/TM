@@ -1,29 +1,30 @@
 use eframe::egui::{self, Ui};
 use std::{fmt::Write, time::Instant};
+use tm_windows::i18n::tr;
 use tm_windows::performance::{
     Kind, Snapshot, Unit,
     scene_bench::soak::{Config, Progress},
 };
 
 pub(super) fn settings(ui: &mut Ui, config: &mut Config) {
-    ui.weak("Сцена в 4K нагружает ЦП и GPU. Параллельно GPU записывает и сверяет данные во всём выделенном пуле видеопамяти.");
+    ui.weak(tr("Сцена в 4K нагружает ЦП и GPU. Параллельно GPU записывает и сверяет данные во всём выделенном пуле видеопамяти."));
     ui.horizontal_wrapped(|ui| {
-        ui.label("Время под нагрузкой");
+        ui.label(tr("Время под нагрузкой"));
         for (seconds, label) in [(30, "30 с"), (120, "2 мин"), (600, "10 мин")] {
             ui.selectable_value(&mut config.seconds, seconds, label);
         }
     });
     ui.horizontal_wrapped(|ui| {
-        ui.label("Пул VRAM");
+        ui.label(tr("Пул VRAM"));
         for percent in [25, 50, 75] {
             ui.selectable_value(&mut config.percent, percent, format!("{percent} %"));
         }
     });
-    ui.weak("Доля свободного локального бюджета после резерва 512 МиБ. Пул округляется вниз до блоков по 64 МиБ. Физическое размещение определяет Windows.");
+    ui.weak(tr("Доля свободного локального бюджета после резерва 512 МиБ. Пул округляется вниз до блоков по 64 МиБ. Физическое размещение определяет Windows."));
     ui.horizontal_wrapped(|ui| {
-        ui.label("Нагрузка");
-        ui.selectable_value(&mut config.intensive, false, "Умеренная");
-        ui.selectable_value(&mut config.intensive, true, "Интенсивная");
+        ui.label(tr("Нагрузка"));
+        ui.selectable_value(&mut config.intensive, false, tr("Умеренная"));
+        ui.selectable_value(&mut config.intensive, true, tr("Интенсивная"));
     });
     let pacing = if config.intensive {
         "Короткие паузы; дополнительные потоки ЦП считают симуляцию. Температура и время отклика могут вырасти."
@@ -31,9 +32,12 @@ pub(super) fn settings(ui: &mut Ui, config: &mut Config) {
         "После каждого пакета тест отдыхает столько же, сколько работал. Размер пула VRAM от этого не меняется."
     };
     ui.weak(pacing);
-    ui.checkbox(&mut config.show_scene, "Показывать сцену в отдельном окне");
+    ui.checkbox(
+        &mut config.show_scene,
+        tr("Показывать сцену в отдельном окне"),
+    );
     if config.show_scene {
-        ui.weak("В окне вращается сетка текстурированных кубов. Разверните его, чтобы рассмотреть мерцание, полосы или искажения. Esc или закрытие окна остановит тест.");
+        ui.weak(tr("В окне вращается сетка текстурированных кубов. Разверните его, чтобы рассмотреть мерцание, полосы или искажения. Esc или закрытие окна остановит тест."));
     }
 }
 

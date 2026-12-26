@@ -236,7 +236,25 @@ namespace TM.Hardware {
                 }
             }
         }
+        static void WatchdogRestarts() {
+            using(var cancelled = new ManualResetEvent(false))
+            using(var fresh = new ManualResetEvent(false))
+            using(var started = new ManualResetEvent(false)) {
+                var hung = new Thread(delegate() { cancelled.WaitOne(); });
+                hung.IsBackground = true;
+                hung.Start();
+                var replacement = Host.RestartStalled(hung,cancelled,fresh,token => {
+                    if(!token.WaitOne(0)) started.Set();
+                });
+                try {
+                    Require(started.WaitOne(3000));
+                    Require(fresh.WaitOne(0)==false);
+                    Console.WriteLine("Watchdog: a stalled publisher is replaced without blocking the fresh one.");
+                } finally { fresh.Set(); Require(replacement.Join(3000)); }
+            }
+        }
         static void Main(){
+            WatchdogRestarts();
             try {
                 var interval=NetworkEndpoint.Capture(new byte[NetworkEndpoint.Capacity-8]);
                 Require(System.Text.Encoding.UTF8.GetString(interval.Array,interval.Offset,interval.Count)=="null");

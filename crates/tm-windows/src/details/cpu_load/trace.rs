@@ -117,12 +117,12 @@ impl Session {
         }
         let rc = unsafe { StartTraceW(&mut handle, name.as_ptr(), &mut p.header) };
         if rc == 5 || rc == 1314 {
-            return Err("Нет доступа к трассировке планировщика. Для мониторинга без повышения прав нужна работающая служба из установщика TM. Для переносной копии доступен запуск от администратора.".into());
+            return Err(crate::i18n::tr("Нет доступа к трассировке планировщика. Для мониторинга без повышения прав нужна работающая служба из установщика TM. Для переносной копии доступен запуск от администратора.").into());
         }
         if rc != 0 {
-            return Err(format!(
-                "Не удалось включить трассировку планировщика: {}",
-                io::Error::from_raw_os_error(rc as i32)
+            return Err(crate::i18n::fmt_tr(
+                "Не удалось включить трассировку планировщика: {0}",
+                &[io::Error::from_raw_os_error(rc as i32).to_string()],
             ));
         }
         let mut session = Self {
@@ -141,9 +141,9 @@ impl Session {
         log.Anonymous2.EventRecordCallback = Some(record);
         let reader = unsafe { OpenTraceW(&mut log) };
         if reader.Value == u64::MAX {
-            return Err(format!(
-                "Не удалось открыть события планировщика: {}",
-                io::Error::last_os_error()
+            return Err(crate::i18n::fmt_tr(
+                "Не удалось открыть события планировщика: {0}",
+                &[io::Error::last_os_error().to_string()],
             ));
         }
         let consumer = thread::Builder::new()
@@ -152,7 +152,10 @@ impl Session {
                 let rc = unsafe { ProcessTrace(&reader, 1, ptr::null(), ptr::null()) };
                 drop(name);
                 if rc != 0 {
-                    return Err(format!("Чтение событий ЦП прервано (Windows: {rc})."));
+                    return Err(crate::i18n::fmt_tr(
+                        "Чтение событий ЦП прервано (Windows: {0}).",
+                        &[rc.to_string()],
+                    ));
                 }
                 Ok(*capture)
             });

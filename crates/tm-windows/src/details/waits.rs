@@ -97,7 +97,10 @@ pub fn wait_chain(key: ProcessKey) -> io::Result<Vec<String>> {
                 } else {
                     let error = io::Error::last_os_error();
                     if error.kind() == io::ErrorKind::PermissionDenied {
-                        report.push(format!("Поток {id} · доступ запрещён"));
+                        report.push(crate::i18n::fmt_tr(
+                            "Поток {0} · доступ запрещён",
+                            &[id.to_string()],
+                        ));
                     }
                 }
             }
@@ -135,7 +138,12 @@ fn chain(session: &Session, pid: u32, tid: u32) -> Option<String> {
         let err = io::Error::last_os_error();
         match err.raw_os_error().map(|code| code as u32) {
             Some(ERROR_MORE_DATA | ERROR_TOO_MANY_THREADS) => true,
-            _ => return Some(format!("Поток {tid} · {err}")),
+            _ => {
+                return Some(crate::i18n::fmt_tr(
+                    "Поток {0} · {1}",
+                    &[tid.to_string(), err.to_string()],
+                ));
+            }
         }
     } else {
         false
@@ -174,7 +182,14 @@ fn describe(node: &WAITCHAIN_NODE_INFO) -> String {
     };
     if node.ObjectType == WctThreadType {
         let t = unsafe { node.Anonymous.ThreadObject };
-        return format!("PID {} · поток {} ({status})", t.ProcessId, t.ThreadId);
+        return crate::i18n::fmt_tr(
+            "PID {0} · поток {1} ({2})",
+            &[
+                t.ProcessId.to_string(),
+                t.ThreadId.to_string(),
+                status.to_string(),
+            ],
+        );
     }
     let kind = match node.ObjectType {
         WctCriticalSectionType => "Критическая секция",

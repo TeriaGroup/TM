@@ -21,6 +21,7 @@ pub(crate) use rows::priority as priority_name;
 pub(crate) use rows::tests::record as test_record;
 use tm_core::ProcessKey;
 use tm_windows::details::Record;
+use tm_windows::i18n::tr;
 
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 #[repr(u8)]
@@ -54,7 +55,7 @@ impl Page {
         Self::ALL.into_iter().find(|p| *p as usize == slot)
     }
     pub fn title(self) -> &'static str {
-        match self {
+        let text = match self {
             Self::Processes => "Процессы",
             Self::Performance => "Производительность",
             Self::History => "Журнал приложений",
@@ -64,7 +65,8 @@ impl Page {
             Self::Services => "Службы",
             Self::Settings => "Параметры",
             Self::Snapshots => "Снимки процессов",
-        }
+        };
+        tr(text)
     }
     fn symbol(self) -> char {
         match self {

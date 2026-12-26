@@ -47,21 +47,23 @@ fn jedec(m: &mut Module, ck: u32, values: [u32; 4], cl: impl Iterator<Item = u16
         return;
     }
     let ns = |v: u32| format!("{:.3}", v as f64 / 1000.).replace('.', ",");
-    m.rows
-        .push(("JEDEC · tCKmin".into(), format!("{} нс", ns(ck))));
+    m.rows.push((
+        "JEDEC · tCKmin".into(),
+        crate::i18n::localize_units(format!("{} нс", ns(ck))),
+    ));
     m.rows.push((
         "JEDEC · скорость по tCKmin".into(),
-        format!("≈ {} МТ/с", (2_000_000 + ck / 2) / ck),
+        crate::i18n::localize_units(format!("≈ {} МТ/с", (2_000_000 + ck / 2) / ck)),
     ));
     m.rows.push((
         "JEDEC · tAA / tRCD / tRP / tRAS".into(),
-        format!(
+        crate::i18n::localize_units(format!(
             "{} / {} / {} / {} нс",
             ns(values[0]),
             ns(values[1]),
             ns(values[2]),
             ns(values[3])
-        ),
+        )),
     ));
     let list = cl.map(|v| v.to_string()).collect::<Vec<_>>();
     if !list.is_empty() {
@@ -80,12 +82,12 @@ fn rated(m: &mut Module, label: String, r: spdr::RatedTimings) {
     if counts.iter().any(|v| !(2..=1024).contains(v)) {
         return;
     }
-    let mut text = format!(
+    let mut text = crate::i18n::localize_units(format!(
         "{} МТ/с · {}–{}–{}–{}",
         r.data_rate_mt_s, r.cas_latency, counts[0], counts[1], counts[2]
-    );
+    ));
     if (500..=2500).contains(&r.vdd.0) {
-        text += &format!(" · VDD {} мВ", r.vdd.0);
+        text += &crate::i18n::localize_units(format!(" · VDD {} мВ", r.vdd.0));
     }
     m.rows.push((label, text));
 }
@@ -136,17 +138,17 @@ pub fn decode(slot: &str, b: &[u8]) -> Option<Module> {
                     if (60..=5000).contains(&ck) {
                         let clocks = [13, 15, 17, 19].map(|i| (word(i) + ck / 2) / ck);
                         if clocks.iter().all(|c| (2..=512).contains(c)) {
-                            let mut value = format!(
+                            let mut value = crate::i18n::localize_units(format!(
                                 "≈ {} МТ/с · {}–{}–{}–{}",
                                 (2_000_000 + ck / 2) / ck,
                                 clocks[0],
                                 clocks[1],
                                 clocks[2],
                                 clocks[3]
-                            );
+                            ));
                             let mv = u16::from(p[1] >> 5) * 1000 + u16::from(p[1] & 31) * 50;
                             if (500..=2500).contains(&mv) {
-                                value += &format!(" · VDD {mv} мВ");
+                                value += &crate::i18n::localize_units(format!(" · VDD {mv} мВ"));
                             }
                             m.rows.push(("XMP 3.0 №3".into(), value));
                         }
@@ -212,16 +214,16 @@ pub fn decode(slot: &str, b: &[u8]) -> Option<Module> {
                         continue;
                     }
                     let mv = u32::from(p[0] >> 7) * 1000 + u32::from(p[0] & 127) * 10;
-                    let mut val = format!(
+                    let mut val = crate::i18n::localize_units(format!(
                         "≈ {} МТ/с · {}–{}–{}–{}",
                         (2_000_000 + ck / 2) / ck,
                         c[0],
                         c[1],
                         c[2],
                         c[3]
-                    );
+                    ));
                     if (700..=2200).contains(&mv) {
-                        val += &format!(" · VDD {mv} мВ");
+                        val += &crate::i18n::localize_units(format!(" · VDD {mv} мВ"));
                     }
                     m.rows.push((format!("XMP 2.0 №{}", i + 1), val));
                 }

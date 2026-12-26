@@ -24,11 +24,15 @@ fn checked(ok: i32) -> io::Result<()> {
 
 pub(super) fn verified(k: ProcessKey, rights: u32) -> io::Result<OwnedHandle> {
     let stamp = k.created_at.ok_or_else(|| {
-        io::Error::other("Windows не предоставила идентификатор экземпляра процесса.")
+        io::Error::other(crate::i18n::tr(
+            "Windows не предоставила идентификатор экземпляра процесса.",
+        ))
     })?;
     let h = open_process(k.pid, PROCESS_QUERY_LIMITED_INFORMATION | rights)?;
     if process_times(&h)?.created_at != stamp {
-        return Err(io::Error::other("Этот экземпляр процесса уже завершён."));
+        return Err(io::Error::other(crate::i18n::tr(
+            "Этот экземпляр процесса уже завершён.",
+        )));
     }
     Ok(h)
 }
@@ -189,8 +193,9 @@ pub fn show_file(path: &str) -> io::Result<()> {
         )
     };
     if parsed < 0 || item.is_null() {
-        return Err(io::Error::other(format!(
-            "Проводник не смог найти файл ({parsed:#x})."
+        return Err(io::Error::other(crate::i18n::fmt_tr(
+            "Проводник не смог найти файл ({0}).",
+            &[format!("{parsed:#x}")],
         )));
     }
     let result = unsafe { SHOpenFolderAndSelectItems(item, 0, ptr::null(), 0) };
@@ -198,8 +203,9 @@ pub fn show_file(path: &str) -> io::Result<()> {
         windows_sys::Win32::System::Com::CoTaskMemFree(item.cast());
     }
     if result < 0 {
-        Err(io::Error::other(format!(
-            "Не удалось показать файл в проводнике ({result:#x})."
+        Err(io::Error::other(crate::i18n::fmt_tr(
+            "Не удалось показать файл в проводнике ({0}).",
+            &[format!("{result:#x}")],
         )))
     } else {
         Ok(())

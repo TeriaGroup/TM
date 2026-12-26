@@ -1,6 +1,7 @@
 use super::grid;
 use eframe::egui::{self, Ui};
 use std::{collections::BTreeSet, time::Instant};
+use tm_windows::i18n::{fmt_tr, tr};
 use tm_windows::performance::{
     Resource, Unit,
     memory::{PMIC_SOURCE, PRIMARY_TIMINGS, SECONDARY_TIMINGS, SMU_SOURCE, UMC_SOURCE},
@@ -228,9 +229,9 @@ pub(super) fn report(r: &Resource, out: &mut Vec<String>) {
         group.report(out);
     }
     if let Some(last) = &r.diagnostics.last_memory {
-        out.push(format!(
-            "Последний снимок службы · {} с назад (не текущие значения)",
-            age(last.sampled_ms)
+        out.push(fmt_tr(
+            "Последний снимок службы · {0} с назад (не текущие значения)",
+            &[age(last.sampled_ms).to_string()],
         ));
         out.extend(last.sensors.iter().map(|s| {
             format!(
@@ -250,7 +251,7 @@ pub(super) fn age(stamp: u64) -> u64 {
         .saturating_sub(stamp / 1000)
 }
 pub(super) fn show(ui: &mut Ui, r: &Resource) {
-    ui.label(tm_fluent::section(ui, "Режим контроллера", 18.));
+    ui.label(tm_fluent::section(ui, tr("Режим контроллера"), 18.));
     ui.weak(
         "Частоты сообщает SMU для всего контроллера. Прочерк означает, что свежего показания нет.",
     )
@@ -268,20 +269,20 @@ pub(super) fn show(ui: &mut Ui, r: &Resource) {
     let groups = sections(r);
     let live = groups.iter().any(Section::has_reading);
     if !live {
-        ui.label("Свежих показаний контроллера нет. Настроенный режим выбранного модуля указан выше по данным SMBIOS.");
+        ui.label(tr("Свежих показаний контроллера нет. Настроенный режим выбранного модуля указан выше по данным SMBIOS."));
     }
     for group in groups.iter().filter(|g| g.has_reading()) {
         group.show(ui);
     }
     if let Some(last) = &r.diagnostics.last_memory {
-        egui::CollapsingHeader::new(format!(
-            "Последний снимок службы · {} с назад",
-            age(last.sampled_ms)
+        egui::CollapsingHeader::new(fmt_tr(
+            "Последний снимок службы · {0} с назад",
+            &[age(last.sampled_ms).to_string()],
         ))
         .id_salt("previous-memory-readings")
         .default_open(!live)
         .show(ui, |ui| {
-            ui.weak("Это значения на момент последнего общего опроса.");
+            ui.weak(tr("Это значения на момент последнего общего опроса."));
             for group in sensor_sections(&last.sensors, true, true)
                 .iter()
                 .filter(|g| g.has_reading())
@@ -300,9 +301,9 @@ pub(super) fn show(ui: &mut Ui, r: &Resource) {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
-        ui.weak(format!(
-            "Прошивка опрошена {} с назад",
-            now.saturating_sub(stamp / 1000)
+        ui.weak(fmt_tr(
+            "Прошивка опрошена {0} с назад",
+            &[now.saturating_sub(stamp / 1000).to_string()],
         ));
     }
 }

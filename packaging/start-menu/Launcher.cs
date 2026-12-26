@@ -5,14 +5,14 @@ using System.IO;
 using System.Reflection;
 using System.Windows.Forms;
 
-[assembly: AssemblyTitle("TM — ярлык диспетчера задач")]
+[assembly: AssemblyTitle("TM - task manager shortcut")]
 [assembly: AssemblyCompany("DUFA14")]
 
 namespace TM.Setup {
     // Launched only by the opt-in personal Start shortcut. Never accepts a path or forwards arguments.
     internal static class Launcher {
         internal static void Open(string programs,string system,Func<string,bool> exists,Action<string> start) {
-            if(!Path.IsPathRooted(system))throw new IOException("Не найден системный каталог Windows.");
+            if(!Path.IsPathRooted(system))throw new IOException("Windows system folder not found.");
             if(Path.IsPathRooted(programs)) {
                 var tm=Path.Combine(programs,"TM Task Manager","task-manager.exe");
                 if(exists(tm))try {start(tm);return;}
@@ -31,8 +31,8 @@ namespace TM.Setup {
                     File.Exists,p=>{using(Process.Start(new ProcessStartInfo(p){UseShellExecute=true,WorkingDirectory=Path.GetDirectoryName(p)})){}});
                 return 0;
             } catch(Exception e) {
-                MessageBox.Show("Не удалось открыть диспетчер задач. Попробуйте Ctrl+Shift+Esc.\n\n"+e.Message,
-                    "Диспетчер задач TM",MessageBoxButtons.OK,MessageBoxIcon.Error);
+                MessageBox.Show("Failed to open Task Manager. Try Ctrl+Shift+Esc.\n\n"+e.Message,
+                    "TM Task Manager",MessageBoxButtons.OK,MessageBoxIcon.Error);
                 return 1;
             }
         }

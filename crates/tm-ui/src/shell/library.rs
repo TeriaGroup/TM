@@ -3,6 +3,7 @@ use crate::measures::{Dimension, Metric};
 use eframe::egui::{self, Context, Id};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+use tm_windows::i18n::{fmt_tr, tr};
 
 /// Each recipe answers a different diagnostic question; users can inspect and edit the query.
 pub(super) const RECIPES: &[(&str, &str, &str)] = &[
@@ -363,7 +364,7 @@ impl Library {
                             }
                             if ui
                                 .small_button("Удалить")
-                                .on_hover_text(format!("Удалить запрос «{}»", s.name))
+                                .on_hover_text(fmt_tr("Удалить запрос «{0}»", &[s.name.clone()]))
                                 .clicked()
                             {
                                 remove = Some(i);
@@ -377,8 +378,8 @@ impl Library {
                 }
             }
             _ => {
-                ui.label("Числа: >, <, >=, <=, =, !=. Диапазон с обеими границами: threads:4..32. Альтернативы разделяйте |, фразы заключайте в кавычки.");
-                ui.label("Без суффикса: память — МиБ, поток — МиБ/с, время — секунды, размер операции — байты. Примеры: ram>=1GiB, diskread>2МБ/с, cputime>5min.");
+                ui.label(tr("Числа: >, <, >=, <=, =, !=. Диапазон с обеими границами: threads:4..32. Альтернативы разделяйте |, фразы заключайте в кавычки."));
+                ui.label(tr("Без суффикса: память — МиБ, поток — МиБ/с, время — секунды, размер операции — байты. Примеры: ram>=1GiB, diskread>2МБ/с, cputime>5min."));
                 ui.label("Для текста: часть (:), точное значение (=), начало (^=) и окончание ($=). adapter: ищет модель ускорителя.");
                 for &m in Metric::ALL {
                     if q.is_empty() || m.key().contains(q) || m.title().to_lowercase().contains(q) {
@@ -397,7 +398,7 @@ impl Library {
                         ui.label(format!("{} — {}", d.key(), d.title()));
                     }
                 }
-                ui.weak("has:поле — значение известно, missing:поле — значения нет. has:identity — известно время запуска; state:gpu-partial — частичный замер GPU.");
+                ui.weak(tr("has:поле — значение известно, missing:поле — значения нет. has:identity — известно время запуска; state:gpu-partial — частичный замер GPU."));
             }
         }
         count
@@ -411,7 +412,7 @@ impl Library {
         let modal = egui::Modal::new(Id::new("tm-search-library")).show(ctx, |ui| {
             ui.set_width((ctx.screen_rect().width() - 54.).clamp(180., 640.));
             ui.horizontal_wrapped(|ui| {
-                ui.heading("Библиотека запросов");
+                ui.heading(tr("Библиотека запросов"));
                 closed = ui.button("Закрыть").clicked();
             });
             ui.horizontal_wrapped(|ui| {
@@ -440,7 +441,7 @@ impl Library {
             }
             if self.page == 0 {
                 ui.horizontal_wrapped(|ui| {
-                    ui.selectable_value(&mut self.group, None, "Все");
+                    ui.selectable_value(&mut self.group, None, tr("Все"));
                     for g in ["ЦП", "Память", "Графика", "Обмен", "Система"]
                     {
                         ui.selectable_value(&mut self.group, Some(g), g);
@@ -458,9 +459,9 @@ impl Library {
                 .show(ui, |ui| {
                     let count = self.choices(ui, &q, &mut apply);
                     if count == 0 {
-                        ui.weak("Ничего не найдено");
+                        ui.weak(tr("Ничего не найдено"));
                     } else {
-                        ui.small(format!("Найдено: {count}"));
+                        ui.small(fmt_tr("Найдено: {0}", &[count.to_string()]));
                     }
                 });
         });

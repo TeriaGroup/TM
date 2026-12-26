@@ -6,6 +6,7 @@ use std::{
     rc::{Rc, Weak},
 };
 use tm_windows::details::Record;
+use tm_windows::i18n::{fmt_tr, tr};
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub(super) enum Stat {
@@ -255,7 +256,7 @@ impl Panel {
         let mut drill = None;
         let modal=egui::Modal::new(Id::new("tm-selection-analytics")).show(ctx,|ui|{
             ui.set_width((ctx.screen_rect().width()-50.).clamp(200.,720.));
-            ui.horizontal_wrapped(|ui|{ui.heading("Сводка выборки");close=ui.button("Закрыть").clicked();});
+            ui.horizontal_wrapped(|ui|{ui.heading(tr("Сводка выборки"));close=ui.button("Закрыть").clicked();});
             ui.horizontal_wrapped(|ui|{
                 egui::ComboBox::from_label("Группировка").selected_text(self.dim.title()).show_ui(ui,|ui|for &d in Dimension::ALL {ui.selectable_value(&mut self.dim,d,d.title());});
                 egui::ComboBox::from_label("Показатель").selected_text(self.metric.title()).show_ui(ui,|ui|for &m in Metric::ALL{ui.selectable_value(&mut self.metric,m,m.title());});
@@ -263,17 +264,17 @@ impl Panel {
             });
             ui.horizontal_wrapped(|ui|{
                 tm_fluent::search_field(ui,Id::new("tm-analytics-search"),&mut self.needle,"Найти группу",|ui,f|ui.add(f.hint_text("Найти группу").desired_width(175.)));
-                ui.checkbox(&mut self.ascending,"По возрастанию");ui.checkbox(&mut self.measured_only,"Только с замерами");
+                ui.checkbox(&mut self.ascending,tr("По возрастанию"));ui.checkbox(&mut self.measured_only,tr("Только с замерами"));
             });
             self.update(l,rs);
             ui.horizontal_wrapped(|ui|{
-                ui.small(format!("Групп: {} из {} · процессов: {}",self.visible.len(),self.rows.len(),l.matched));
-                if ui.button("Копировать TSV").clicked(){ctx.copy_text(self.export(false));}
-                if ui.button("Копировать CSV").clicked(){ctx.copy_text(self.export(true));}
+                ui.small(fmt_tr("Групп: {0} из {1} · процессов: {2}", &[self.visible.len().to_string(), self.rows.len().to_string(), l.matched.to_string()]));
+                if ui.button(tr("Копировать TSV")).clicked(){ctx.copy_text(self.export(false));}
+                if ui.button(tr("Копировать CSV")).clicked(){ctx.copy_text(self.export(true));}
             });
-            ui.weak("Каждый экземпляр учтён один раз. Сумма известных показаний строк не равна общесистемному счётчику при совместном использовании ресурсов.");
+            ui.weak(tr("Каждый экземпляр учтён один раз. Сумма известных показаний строк не равна общесистемному счётчику при совместном использовании ресурсов."));
             ui.separator();
-            if self.visible.is_empty(){ui.label("Нет подходящих групп");}
+            if self.visible.is_empty(){ui.label(tr("Нет подходящих групп"));}
             egui::ScrollArea::vertical().id_salt("tm-summary-rows").max_height((ctx.screen_rect().height()-260.).clamp(45.,440.)).show_rows(ui,28.,self.visible.len(),|ui,range|{
                 for n in range{let r=&self.rows[self.visible[n]];
                     ui.horizontal(|ui|{let value=self.value(r);

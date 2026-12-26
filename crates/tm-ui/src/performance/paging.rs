@@ -1,5 +1,6 @@
 use super::{Histories, Theme, chart_for, help::Help};
 use eframe::egui::{self, RichText, Ui};
+use tm_windows::i18n::{fmt_tr, tr};
 use tm_windows::performance::{
     Kind, Resource, Snapshot, Unit,
     paging::{IoStatus, PageFile, Paging},
@@ -58,14 +59,14 @@ fn disk_names(f: &PageFile) -> String {
         || "—".into(),
         |d| {
             d.iter()
-                .map(|n| format!("Диск {n}"))
+                .map(|n| fmt_tr("Диск {0}", &[n.to_string()]))
                 .collect::<Vec<_>>()
                 .join(", ")
         },
     )
 }
 fn status(p: &Paging) -> &'static str {
-    match &p.files {
+    let text = match &p.files {
         None => "Windows не вернула список файлов подкачки.",
         Some(f) if f.is_empty() => "Активных файлов подкачки нет.",
         _ => match p.io {
@@ -89,7 +90,8 @@ fn status(p: &Paging) -> &'static str {
                 "Неполный интервал ETW: часть событий могла быть потеряна. Скорость не рассчитана."
             }
         },
-    }
+    };
+    tr(text)
 }
 impl View {
     pub fn tabs(&mut self, ui: &mut Ui, p: &Paging) {
@@ -101,15 +103,18 @@ impl View {
                 (Tab::Modules, "Модули"),
                 (Tab::Test, "Тесты производительности"),
             ] {
-                tm_fluent::tab(ui, &mut self.tab, value, name);
+                tm_fluent::tab(ui, &mut self.tab, value, tr(name));
             }
             if self.tab == Tab::Paging
                 && let Some((used, total)) = p.totals().filter(|(_, n)| *n > 0)
             {
                 ui.label(
-                    RichText::new(format!("{} из {}", bytes(Some(used)), bytes(Some(total))))
-                        .small()
-                        .weak(),
+                    RichText::new(fmt_tr(
+                        "{0} из {1}",
+                        &[bytes(Some(used)), bytes(Some(total))],
+                    ))
+                    .small()
+                    .weak(),
                 );
             }
         });
@@ -142,9 +147,9 @@ impl View {
         let totals = p.totals();
         if !summary {
             ui.horizontal_wrapped(|ui| {
-                tm_fluent::tab(ui, &mut self.process_view, false, "Сводка по файлам");
-                tm_fluent::tab(ui, &mut self.process_view, true, "По процессам");
-                if ui.button("Разобрать всплеск").clicked() {
+                tm_fluent::tab(ui, &mut self.process_view, false, tr("Сводка по файлам"));
+                tm_fluent::tab(ui, &mut self.process_view, true, tr("По процессам"));
+                if ui.button(tr("Разобрать всплеск")).clicked() {
                     self.tab = Tab::Diagnosis;
                 }
             });
@@ -153,24 +158,27 @@ impl View {
                 return;
             }
             ui.horizontal_wrapped(|ui| {
-                ui.heading("Подкачка на диске");
+                ui.heading(tr("Подкачка на диске"));
                 crate::appearance::copy_button(
                     ui,
                     "paging-report",
-                    "Копировать сводку",
+                    tr("Копировать сводку"),
                     || report(s, r),
                 );
             });
-            ui.label("Windows может сохранить здесь редко используемые изменённые страницы памяти. Занятое место и текущая активность диска измеряются отдельно.");
+            ui.label(tr("Windows может сохранить здесь редко используемые изменённые страницы памяти. Занятое место и текущая активность диска измеряются отдельно."));
             if let Some((used, size)) = totals.filter(|(_, n)| *n > 0) {
                 let fraction = percent(used, size).unwrap_or_default();
                 let caption = ui.horizontal_wrapped(|ui| {
                     ui.label(crate::appearance::section(
                         ui,
-                        &format!("Занято {}", bytes(Some(used))),
+                        &fmt_tr("Занято {0}", &[bytes(Some(used))]),
                         17.,
                     ));
-                    ui.label(format!("из {} · {}", bytes(Some(size)), share(used, size)));
+                    ui.label(fmt_tr(
+                        "из {0} · {1}",
+                        &[bytes(Some(size)), share(used, size)],
+                    ));
                 });
                 let (track, bar) = ui.allocate_exact_size(
                     egui::vec2(ui.available_width(), 10.),
@@ -212,10 +220,12 @@ impl View {
                     s,
                 );
                 ui.label(
-                    RichText::new(format!(
-                        "Свободно в файлах: {} · Активных файлов: {}",
-                        bytes(size.checked_sub(used)),
-                        p.files.as_ref().map_or(0, Vec::len)
+                    RichText::new(fmt_tr(
+                        "Свободно в файлах: {0} · Активных файлов: {1}",
+                        &[
+                            bytes(size.checked_sub(used)),
+                            p.files.as_ref().map_or(0, Vec::len).to_string(),
+                        ],
                     ))
                     .small()
                     .weak(),
@@ -231,13 +241,13 @@ impl View {
         let mut system_io = self.system_io.unwrap_or(p.rates().is_none());
         ui.horizontal_wrapped(|ui| {
             if ui
-                .selectable_value(&mut system_io, false, "Только файл подкачки")
+                .selectable_value(&mut system_io, false, tr("Только файл подкачки"))
                 .clicked()
             {
                 self.system_io = Some(false);
             }
             if ui
-                .selectable_value(&mut system_io, true, "Весь страничный обмен")
+                .selectable_value(&mut system_io, true, tr("Весь страничный обмен"))
                 .clicked()
             {
                 self.system_io = Some(true);
@@ -265,15 +275,16 @@ impl View {
         if has_history {
             chart(ui, &keys, 82.);
             ui.label(
-                RichText::new(format!(
-                    "Последние {span} с · сплошная — чтение, штриховая — запись"
+                RichText::new(fmt_tr(
+                    "Последние {0} с · сплошная — чтение, штриховая — запись",
+                    &[span.to_string()],
                 ))
                 .small()
                 .weak(),
             );
         } else {
             ui.label(if system_io {
-                "Нет показаний за интервал: нужен второй замер и доступные системные счётчики."
+                tr("Нет показаний за интервал: нужен второй замер и доступные системные счётчики.")
             } else {
                 status(p)
             });
@@ -282,7 +293,7 @@ impl View {
             return;
         }
         if system_io {
-            ui.label("Общий обмен включает отображённые файлы, EXE и DLL. Это не скорость одного pagefile.sys.");
+            ui.label(tr("Общий обмен включает отображённые файлы, EXE и DLL. Это не скорость одного pagefile.sys."));
             if self.system_io.is_none() {
                 ui.label(RichText::new(status(p)).small().weak());
             }
@@ -293,17 +304,23 @@ impl View {
             for key in keys {
                 if let Some(m) = r.series.iter().find(|m| m.key == key) {
                     let value = m.unit.format(m.value);
-                    let response = ui.label(format!("{}: {value}", m.label));
+                    let response = ui.label(fmt_tr(
+                        "{0}: {1}",
+                        &[
+                            tm_windows::i18n::translate(&m.label).into_owned(),
+                            value.clone(),
+                        ],
+                    ));
                     help.attach(ui, response.rect, key, Kind::Memory, &m.label, &value, s);
                 }
             }
         });
         ui.add_space(10.);
-        ui.label(RichText::new("Активные файлы").strong());
+        ui.label(RichText::new(tr("Активные файлы")).strong());
         if let Some(index) = self.disk {
             ui.horizontal_wrapped(|ui| {
-                ui.label(format!("Расположение: диск {index}"));
-                if ui.button("Все диски").clicked() {
+                ui.label(fmt_tr("Расположение: диск {0}", &[index.to_string()]));
+                if ui.button(tr("Все диски")).clicked() {
                     self.disk = None;
                 }
             });
@@ -324,13 +341,15 @@ impl View {
                             crate::appearance::copy_button(
                                 ui,
                                 ("paging-path", &f.path),
-                                "Копировать путь",
+                                tr("Копировать путь"),
                                 || f.path.clone(),
                             );
                             for disk in f.disks.iter().flatten() {
                                 if let Some(target) =
                                     s.resources.iter().find(|r| r.disk_index == Some(*disk))
-                                    && ui.button(format!("Открыть диск {disk}")).clicked()
+                                    && ui
+                                        .button(fmt_tr("Открыть диск {0}", &[disk.to_string()]))
+                                        .clicked()
                                 {
                                     selected.clone_from(&target.key);
                                 }
@@ -345,33 +364,33 @@ impl View {
                             .iter()
                             .any(|f| f.disks.as_ref().is_none_or(|ds| ds.is_empty()))
                     {
-                        "Windows не подтвердила расположение всех файлов. Откройте «Все диски»."
+                        tr("Windows не подтвердила расположение всех файлов. Откройте «Все диски».")
                     } else if self.disk.is_some() {
-                        "На выбранном диске активный файл не найден."
+                        tr("На выбранном диске активный файл не найден.")
                     } else {
-                        "Windows работает без активного файла подкачки."
+                        tr("Windows работает без активного файла подкачки.")
                     },
                 );
             }
         } else {
-            ui.label("Данные о файлах недоступны.");
+            ui.label(tr("Данные о файлах недоступны."));
         }
         ui.add_space(8.);
-        ui.label(RichText::new("Выделенная память и лимит").strong());
+        ui.label(RichText::new(tr("Выделенная память и лимит")).strong());
         rows(ui, help, s, "commit", commit_rows(p));
-        egui::CollapsingHeader::new("Как понять, что памяти не хватает?").id_salt("paging-pressure").show(ui,|ui|{
+        egui::CollapsingHeader::new(tr("Как понять, что памяти не хватает?")).id_salt("paging-pressure").show(ui,|ui|{
             if let Some((_,v))=r.details.iter().find(|(k,v)|k=="Доступно"&&v!="—") {
-                ui.label(format!("Сейчас Windows может сразу предоставить {v} оперативной памяти."));
+                ui.label(fmt_tr("Сейчас Windows может сразу предоставить {0} оперативной памяти.", &[v.to_string()]));
             }
             if let (Some((used,_)),Some(io))=(totals,p.rates()) && used>0 && io.read==0. && io.write==0. {
-                ui.label("Файл подкачки занят, но за последний интервал обращений к нему не было.");
+                ui.label(tr("Файл подкачки занят, но за последний интервал обращений к нему не было."));
             }
-            ui.label("Проверяйте вместе доступную ОЗУ, запас до лимита и длительное чтение из файла подкачки. Если доступной памяти мало и чтение совпадает с задержками диска, приложения могут ждать возврата страниц.");
-            ui.label("Короткий всплеск ввода страниц при запуске программы обычен: Windows загружает её код. Сам по себе большой файл подкачки не говорит о нехватке ОЗУ.");
+            ui.label(tr("Проверяйте вместе доступную ОЗУ, запас до лимита и длительное чтение из файла подкачки. Если доступной памяти мало и чтение совпадает с задержками диска, приложения могут ждать возврата страниц."));
+            ui.label(tr("Короткий всплеск ввода страниц при запуске программы обычен: Windows загружает её код. Сам по себе большой файл подкачки не говорит о нехватке ОЗУ."));
         });
-        egui::CollapsingHeader::new("Что хранится в файле подкачки?").id_salt("paging-contents").show(ui,|ui|{
-            ui.label("Это страницы памяти, а не папка с файлами. Здесь могут быть изменённые частные данные приложений и выгружаемые данные ядра. Чистые страницы EXE, DLL и отображённых файлов обычно можно прочитать из исходного файла.");
-            ui.label("Windows сообщает занятый объём, но не публикует перечень содержимого и распределение занятых байтов по процессам. Выгруженная из рабочего набора страница может ещё оставаться в ОЗУ.");
+        egui::CollapsingHeader::new(tr("Что хранится в файле подкачки?")).id_salt("paging-contents").show(ui,|ui|{
+            ui.label(tr("Это страницы памяти, а не папка с файлами. Здесь могут быть изменённые частные данные приложений и выгружаемые данные ядра. Чистые страницы EXE, DLL и отображённых файлов обычно можно прочитать из исходного файла."));
+            ui.label(tr("Windows сообщает занятый объём, но не публикует перечень содержимого и распределение занятых байтов по процессам. Выгруженная из рабочего набора страница может ещё оставаться в ОЗУ."));
         });
     }
 }
@@ -451,7 +470,8 @@ fn rows(
         .spacing([15., 4.])
         .show(ui, |ui| {
             for (key, value) in v {
-                let label = ui.label(RichText::new(key).weak());
+                let label =
+                    ui.label(RichText::new(tm_windows::i18n::translate(key).into_owned()).weak());
                 let cell = ui.label(&value);
                 help.attach(
                     ui,
@@ -473,11 +493,13 @@ pub(super) fn report(s: &Snapshot, r: &Resource) -> String {
         status(p).into(),
     ];
     if let Some((used, size)) = p.totals() {
-        lines.push(format!(
-            "Все файлы: занято {} из {}, свободно {}",
-            bytes(Some(used)),
-            bytes(Some(size)),
-            bytes(size.checked_sub(used))
+        lines.push(fmt_tr(
+            "Все файлы: занято {0} из {1}, свободно {2}",
+            &[
+                bytes(Some(used)),
+                bytes(Some(size)),
+                bytes(size.checked_sub(used)),
+            ],
         ));
     }
     for f in p.files.iter().flatten() {

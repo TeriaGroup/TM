@@ -3,6 +3,7 @@ use std::{
     sync::mpsc::{self, Receiver, Sender},
     thread::{self, JoinHandle},
 };
+use tm_windows::i18n::{fmt_tr, tr};
 use tm_windows::management::{services, sessions, startup};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -37,36 +38,43 @@ impl Action {
     }
     pub fn prompt(&self) -> String {
         match self {
-            Self::Service(name, action) => format!(
-                "{} службу «{name}»?",
-                match action {
-                    services::Action::Start => "Запустить",
-                    services::Action::Stop => "Остановить",
-                    services::Action::Restart => "Перезапустить",
-                }
+            Self::Service(name, action) => fmt_tr(
+                "{0} службу «{1}»?",
+                &[
+                    match action {
+                        services::Action::Start => tr("Запустить"),
+                        services::Action::Stop => tr("Остановить"),
+                        services::Action::Restart => tr("Перезапустить"),
+                    }
+                    .to_string(),
+                    name.to_string(),
+                ],
             ),
-            Self::Session(session, true) => format!(
-                "Завершить сеанс {} (ID {})? Приложения пользователя закроются, несохранённые данные могут быть потеряны.",
-                session.name, session.id
+            Self::Session(session, true) => fmt_tr(
+                "Завершить сеанс {0} (ID {1})? Приложения пользователя закроются, несохранённые данные могут быть потеряны.",
+                &[session.name.clone(), session.id.to_string()],
             ),
-            Self::Session(session, false) => format!(
-                "Отключить сеанс {} (ID {})? Приложения пользователя продолжат работать.",
-                session.name, session.id
+            Self::Session(session, false) => fmt_tr(
+                "Отключить сеанс {0} (ID {1})? Приложения пользователя продолжат работать.",
+                &[session.name.clone(), session.id.to_string()],
             ),
-            Self::Startup(entry, enabled) | Self::UndoToggle(entry, enabled) => format!(
-                "{} «{}» при входе в Windows?",
-                if *enabled {
-                    "Запускать"
-                } else {
-                    "Отключить запуск"
-                },
-                entry.name
+            Self::Startup(entry, enabled) | Self::UndoToggle(entry, enabled) => fmt_tr(
+                "{0} «{1}» при входе в Windows?",
+                &[
+                    if *enabled {
+                        tr("Запускать")
+                    } else {
+                        tr("Отключить запуск")
+                    }
+                    .to_string(),
+                    entry.name.clone(),
+                ],
             ),
-            Self::Remove(e) => format!(
-                "Убрать «{}» из автозагрузки? Будет сохранена резервная копия записи. Само приложение останется на компьютере.",
-                e.name
+            Self::Remove(e) => fmt_tr(
+                "Убрать «{0}» из автозагрузки? Будет сохранена резервная копия записи. Само приложение останется на компьютере.",
+                &[e.name.clone()],
             ),
-            Self::Restore(r) => format!("Восстановить «{}»?", r.entry.name),
+            Self::Restore(r) => fmt_tr("Восстановить «{0}»?", &[r.entry.name.clone()]),
             Self::Console | Self::StartupSettings => String::new(),
         }
     }
@@ -80,14 +88,17 @@ impl Action {
                 let undo = matches!(self, Self::Startup(..))
                     .then(|| Self::UndoToggle(after.clone(), !*on));
                 return Ok(Some(Change {
-                    message: format!(
-                        "«{}»: запуск по этой записи при следующем входе {}.",
-                        e.name,
-                        if *on {
-                            "включён"
-                        } else {
-                            "отключён"
-                        }
+                    message: fmt_tr(
+                        "«{0}»: запуск по этой записи при следующем входе {1}.",
+                        &[
+                            e.name.clone(),
+                            if *on {
+                                tr("включён")
+                            } else {
+                                tr("отключён")
+                            }
+                            .to_string(),
+                        ],
                     ),
                     undo,
                     selection: Some(after),
@@ -98,7 +109,10 @@ impl Action {
                 let r = startup::remove(e)?;
                 let backup = r.backup.clone();
                 return Ok(Some(Change {
-                    message: format!("«{}» убрано из автозагрузки. Копия сохранена.", e.name),
+                    message: fmt_tr(
+                        "«{0}» убрано из автозагрузки. Копия сохранена.",
+                        &[e.name.clone()],
+                    ),
                     undo: Some(Self::Restore(r.into())),
                     selection: None,
                     backup: Some(backup),
@@ -107,7 +121,7 @@ impl Action {
             Self::Restore(r) => {
                 startup::restore(r)?;
                 return Ok(Some(Change {
-                    message: format!("Запись «{}» восстановлена.", r.entry.name),
+                    message: fmt_tr("Запись «{0}» восстановлена.", &[r.entry.name.clone()]),
                     selection: Some(r.entry.clone()),
                     undo: None,
                     backup: Some(r.backup.clone()),

@@ -5,6 +5,7 @@ use std::sync::Arc;
 use tm_core::ProcessKey;
 use tm_windows::details::activity::{DiskSource, Rates};
 use tm_windows::details::{Group, Record};
+use tm_windows::i18n::tr;
 use tm_windows::performance::ProcessAccelerators;
 
 mod lineage;
@@ -79,7 +80,7 @@ impl Field {
     ];
 
     pub fn title(self) -> &'static str {
-        match self {
+        let text = match self {
             Self::Name => "Имя",
             Self::Status => "Состояние",
             Self::Pid => "ИД процесса",
@@ -114,7 +115,8 @@ impl Field {
             Self::GpuShared => "Общая память GPU",
             Self::GpuTotal => "Память GPU, всего",
             Self::Commit => "Частная выделенная память",
-        }
+        };
+        tr(text)
     }
 
     pub fn width(self) -> f32 {
@@ -146,7 +148,7 @@ impl Field {
         }
     }
     pub fn help(self) -> Option<&'static str> {
-        Some(match self {
+        let text = match self {
             Self::Gpu => {
                 "Самый занятый движок GPU за интервал. Для группы складывается время её процессов на одном движке. В заголовке — самый занятый GPU системы."
             }
@@ -179,8 +181,37 @@ impl Field {
             Self::Network => {
                 "Сетевые передачи процесса по ETW. Заголовок берётся со счётчиков интерфейсов; для строк Windows должна разрешить трассировку."
             }
+            Self::Name => {
+                "Имя исполняемого файла или приложения. Для группы показывается общее имя её процессов."
+            }
+            Self::Status => "Режим эффективности и состояние запуска процесса по данным Windows.",
+            Self::Pid => {
+                "Идентификатор процесса в Windows. Вместе со временем создания он отличает экземпляры с одинаковым PID после перезапуска."
+            }
+            Self::Cpu => {
+                "Загрузка ЦП процессом за интервал в процентах от всех логических процессоров. 100% означает полную загрузку всех ядер."
+            }
+            Self::User => "Учётная запись Windows, от имени которой работает процесс.",
+            Self::Session => "Номер сеанса Windows, в котором работает процесс.",
+            Self::Threads => "Число потоков процесса на момент замера.",
+            Self::Handles => {
+                "Число открытых дескрипторов процесса: файлов, ключей реестра, объектов синхронизации и других объектов ядра."
+            }
+            Self::Priority => "Приоритет планирования процесса, заданный Windows приложению.",
+            Self::Parent => "PID родительского процесса, запустившего этот процесс.",
+            Self::Path => {
+                "Полный путь к исполняемому файлу процесса, если Windows предоставила его для текущего уровня прав."
+            }
+            Self::Description => {
+                "Описание из сведений о файле приложения, если оно записано производителем."
+            }
+            Self::Publisher => {
+                "Подпись издателя из сведений о файле приложения, если она доступна."
+            }
+            Self::CpuTime => "Общее процессорное время процесса с момента его запуска.",
             _ => return None,
-        })
+        };
+        Some(tr(text))
     }
 
     pub fn numeric(self) -> bool {

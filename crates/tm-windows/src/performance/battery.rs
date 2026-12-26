@@ -120,7 +120,12 @@ impl Pack {
         seconds: Option<u32>,
         temperature: Option<f64>,
     ) -> Resource {
-        let mut r = Resource::new(key, format!("Батарея {number}"), &self.model, Kind::Battery);
+        let mut r = Resource::new(
+            key,
+            crate::i18n::fmt_tr("Батарея {0}", &[number.to_string()]),
+            &self.model,
+            Kind::Battery,
+        );
         let remaining = status.and_then(|s| capacity(s.Capacity));
         let full = capacity(self.info.FullChargedCapacity).filter(|&n| n > 0.);
         let design = capacity(self.info.DesignedCapacity).filter(|&n| n > 0.);
@@ -156,9 +161,11 @@ impl Pack {
         ));
         let cap_text = |n: f64| {
             if absolute {
-                format!("{:.2} Вт·ч", n / 1000.).replace('.', ",")
+                crate::i18n::localize_units(crate::i18n::localize_units(
+                    format!("{:.2} Вт·ч", n / 1000.).replace('.', ","),
+                ))
             } else {
-                format!("{n:.0} отн. ед.")
+                crate::i18n::fmt_tr("{0} отн. ед.", &[format!("{n:.0}")])
             }
         };
         for (label, value) in [
@@ -279,9 +286,12 @@ fn add_power_details(r: &mut Resource, online: Option<bool>, critical: bool, sec
     if let Some(s) = seconds.filter(|&s| s != BATTERY_UNKNOWN_TIME) {
         let minutes = s.div_ceil(60);
         let time = if minutes >= 60 {
-            format!("{} ч {} мин", minutes / 60, minutes % 60)
+            crate::i18n::fmt_tr(
+                "{0} ч {1} мин",
+                &[(minutes / 60).to_string(), (minutes % 60).to_string()],
+            )
         } else {
-            format!("{minutes} мин")
+            crate::i18n::fmt_tr("{0} мин", &[minutes.to_string()])
         };
         r.add("Оставшееся время (оценка)", time);
     }

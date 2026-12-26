@@ -63,7 +63,7 @@ pub enum Unit {
 
 impl Unit {
     pub fn base_symbol(self) -> &'static str {
-        match self {
+        let ru = match self {
             Self::Percent => "%",
             Self::Bytes => "Б",
             Self::BytesPerSecond => "Б/с",
@@ -76,9 +76,28 @@ impl Unit {
             Self::Mhz => "МГц",
             Self::Rpm => "об/мин",
             Self::Cycles => "такт.",
+        };
+        if crate::i18n::current() == crate::i18n::Lang::Ru {
+            return ru;
+        }
+        match ru {
+            "Б" => "B",
+            "Б/с" => "B/s",
+            "бит/с" => "bit/s",
+            "мс" => "ms",
+            "Вт" => "W",
+            "В" => "V",
+            "А" => "A",
+            "МГц" => "MHz",
+            "об/мин" => "rpm",
+            "такт." => "cycles",
+            other => other,
         }
     }
     pub fn format(self, value: Option<f64>) -> String {
+        crate::i18n::localize_units(self.format_ru(value))
+    }
+    fn format_ru(self, value: Option<f64>) -> String {
         let Some(v) = value.filter(|v| v.is_finite()) else {
             return "—".into();
         };
@@ -134,10 +153,10 @@ pub fn format_cache_capacity(bytes: u64) -> String {
         if bytes >= unit && bytes.is_multiple_of(unit / 4) {
             let quarters = bytes / (unit / 4);
             let fraction = ["", ",25", ",5", ",75"][(quarters % 4) as usize];
-            return format!("{}{fraction} {symbol}", bytes / unit);
+            return crate::i18n::localize_units(format!("{}{fraction} {symbol}", bytes / unit));
         }
     }
-    format!("{bytes} Б")
+    crate::i18n::localize_units(format!("{bytes} Б"))
 }
 
 #[derive(Clone, Debug)]
@@ -364,7 +383,7 @@ impl Monitor {
         for (index, ((group, num), v)) in cores.into_iter().enumerate() {
             processor.series.push(Series::new(
                 format!("core-{group}-{num}"),
-                format!("ЦП {index}"),
+                crate::i18n::fmt_tr("ЦП {0}", &[index.to_string()]),
                 Unit::Percent,
                 Some(v.clamp(0.0, 100.0)),
                 Some(100.0),
@@ -417,12 +436,15 @@ impl Monitor {
                 .map(|factor| factor / 100.0 * f64::from(base))
         });
         if let Some(v) = effective_mhz.or_else(|| freq.get("_Total").copied()) {
-            processor.add("Частота", format!("{:.2} ГГц", v / 1000.0));
+            processor.add(
+                "Частота",
+                crate::i18n::localize_units(format!("{:.2} ГГц", v / 1000.0)),
+            );
         }
         if let Some(v) = common_base {
             processor.add(
                 "Базовая частота",
-                format!("{:.2} ГГц", f64::from(v) / 1000.0),
+                crate::i18n::localize_units(format!("{:.2} ГГц", f64::from(v) / 1000.0)),
             );
         }
         if self.hw.sockets > 0 {
@@ -435,7 +457,7 @@ impl Monitor {
         for (i, bytes) in self.hw.caches.iter().enumerate() {
             if *bytes > 0 {
                 processor.add(
-                    &format!("Кэш L{} · всего", i + 1),
+                    &crate::i18n::fmt_tr("Кэш L{0} · всего", &[(i + 1).to_string()]),
                     format_cache_capacity(*bytes),
                 );
             }
@@ -523,22 +545,33 @@ impl Monitor {
             }
         }
         if let Some(speed) = self.hw.ram_speed {
-            memory.add("Скорость", format!("{speed} МТ/с"));
+            memory.add(
+                "Скорость",
+                crate::i18n::localize_units(format!("{speed} МТ/с")),
+            );
         }
         if self.hw.undescribed_slots > 0 {
             memory.add(
                 "Слоты SMBIOS",
-                format!(
-                    "Занято: {} · пусто: {} · без описания: {}",
-                    self.hw.occupied,
-                    self.hw.memory_slots - self.hw.occupied,
-                    self.hw.undescribed_slots
+                crate::i18n::fmt_tr(
+                    "Занято: {0} · пусто: {1} · без описания: {2}",
+                    &[
+                        self.hw.occupied.to_string(),
+                        (self.hw.memory_slots - self.hw.occupied).to_string(),
+                        self.hw.undescribed_slots.to_string(),
+                    ],
                 ),
             );
         } else if self.hw.memory_slots > 0 {
             memory.add(
                 "Использовано гнёзд",
-                format!("{} из {}", self.hw.occupied, self.hw.memory_slots),
+                crate::i18n::fmt_tr(
+                    "{0} из {1}",
+                    &[
+                        self.hw.occupied.to_string(),
+                        self.hw.memory_slots.to_string(),
+                    ],
+                ),
             );
         }
         if let Some(form) = self.hw.ram_form {

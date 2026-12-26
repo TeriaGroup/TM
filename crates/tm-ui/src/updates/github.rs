@@ -11,6 +11,7 @@ use std::{
     io::{self, Read, Write},
     time::Duration,
 };
+use tm_windows::i18n::fmt_tr;
 
 const REPO: &str = "https://api.github.com/repos/TeriaGroup/TM";
 const MAX_METADATA: u64 = 2 << 20;
@@ -220,18 +221,23 @@ impl Github {
             return Err(status_error(response.status()));
         }
         verified_copy(response, dest, installer)
-            .map_err(|e| format!("Обновление не подготовлено: {e}"))
+            .map_err(|e| fmt_tr("Обновление не подготовлено: {0}", &[e.to_string()]))
     }
 }
 fn status_error(status: StatusCode) -> String {
     match status {
-        StatusCode::UNAUTHORIZED | StatusCode::NOT_FOUND => {
-            format!("Не удалось получить доступ к релизам TeriaGroup/TM (HTTP {status}).")
-        }
-        StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS => {
-            format!("GitHub ограничил доступ (HTTP {status}). Повторите попытку позже.")
-        }
-        _ => format!("GitHub вернул HTTP {status}. Повторите попытку позже."),
+        StatusCode::UNAUTHORIZED | StatusCode::NOT_FOUND => fmt_tr(
+            "Не удалось получить доступ к релизам TeriaGroup/TM (HTTP {0}).",
+            &[status.to_string()],
+        ),
+        StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS => fmt_tr(
+            "GitHub ограничил доступ (HTTP {0}). Повторите попытку позже.",
+            &[status.to_string()],
+        ),
+        _ => fmt_tr(
+            "GitHub вернул HTTP {0}. Повторите попытку позже.",
+            &[status.to_string()],
+        ),
     }
 }
 fn asset_url(address: &str) -> Option<Url> {

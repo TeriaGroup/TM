@@ -1,0 +1,8 @@
+{\rtf1\ansi\ansicpg1252\deff0{\fonttbl{\f0\fswiss\fcharset0 Segoe UI;}}
+\pard\lang1033\f0\fs22\b Warning before installation\b0\par
+\pard\sa80\f0\fs20 The installer will request administrator rights to install the TM monitoring service. It starts with Windows and measures logical processor load and sensor readings on request. After installation, ordinary user rights are enough to view this data. You can separately open TM as administrator to manage protected processes.\par
+\pard\sa80\f0\fs20 TM uses the PawnIO driver for hardware sensors. A driver fault or incompatibility can cause a blue screen (BSOD), loss of unsaved data and Windows boot problems.\par
+\pard\sa80\f0\fs20 Damaging or manually replacing system files, including taskmgr.exe, can break Windows and hinder recovery after a failure. The installer does not replace these files.\par
+\pard\sa80\f0\fs20 On a clean install, the "Make TM the system task manager for all users" checkbox is already checked when the system launch slot is free. Then the taskbar, Ctrl+Shift+Esc, the Task Manager item on the Ctrl+Alt+Del screen and the taskmgr command open TM. Clear the checkbox before installing to keep the Windows task manager. Upgrades keep the previous choice.\par
+\pard\f0\fs20 To restore the Windows task manager, open the installer, clear the checkbox and click "Apply and repair" or remove TM. The Launch mode page configures the personal Start menu shortcut separately.\par
+}

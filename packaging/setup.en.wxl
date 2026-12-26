@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<WixLocalization Culture="en-us" Language="1033" xmlns="http://wixtoolset.org/schemas/v4/wxl">
+  <String Id="Caption" Value="Installing [WixBundleName]"/>
+  <String Id="Title" Value="[WixBundleName]"/>
+  <String Id="CheckingForUpdatesLabel" Value="Checking for updates"/>
+  <String Id="UpdateButton" Value="&amp;Update to [WixStdBAUpdateAvailable]"/>
+  <String Id="InstallVersion" Value="Version [WixBundleVersion]"/>
+  <String Id="ConfirmCancelMessage" Value="Abort the installation?"/>
+  <String Id="ExecuteUpgradeRelatedBundleMessage" Value="Previous version"/>
+
+  <String Id="HelpHeader" Value="Launch parameters"/>
+  <String Id="HelpText" Value="/install - install (default); /repair - repair; /uninstall - remove TM.&#xA;/layout [folder] - save a local copy of the installer.&#xA;/passive - show progress only; /quiet - no interface.&#xA;/norestart - do not restart the computer.&#xA;/log file - write a log to the specified file."/>
+  <String Id="HelpCloseButton" Value="&amp;Close"/>
+
+  <String Id="InstallAcceptCheckbox" Value="I &amp;accept the terms for installing the monitoring driver and service"/>
+  <String Id="InstallOptionsButton" Value="&amp;Launch mode…"/>
+  <String Id="InstallInstallButton" Value="&amp;Install"/>
+  <String Id="InstallCancelButton" Value="&amp;Cancel"/>
+
+  <String Id="OptionsHeader" Value="Launch mode"/>
+  <String Id="SystemChoice" Value="Make TM the &amp;system task manager for all users"/>
+  <String Id="SystemOccupied" Value="System launch is already configured by another program. TM will keep that setting."/>
+  <String Id="SystemApplied" Value="System task manager for all users: TM."/>
+  <String Id="SystemExplanation" Value="The system replacement covers the taskbar, Ctrl+Shift+Esc and the Task Manager item on the Ctrl+Alt+Del screen. To restore Windows, clear the checkbox and click &quot;Apply and repair&quot; or remove TM. If another replacement is already configured, the choice is unavailable."/>
+  <String Id="StartMenuChoice" Value="Open &amp;TM from the Task Manager shortcut in my Start menu"/>
+  <String Id="StartMenuExplanation" Value="A personal shortcut works only in your Start menu. It is not needed for the system replacement."/>
+  <String Id="StartMenuRecovery" Value="To change the personal shortcut, click &quot;Apply to Start&quot; on the last screen. To revert, remove &quot;TM - personal task manager shortcut&quot;."/>
+  <String Id="StartMenuOccupied" Value="Your personal menu already has its own Task Manager shortcut. The installer will not overwrite it."/>
+  <String Id="StartMenuNative" Value="Separate shortcut in my personal Start menu: do not add"/>
+  <String Id="StartMenuTM" Value="Separate shortcut in my personal Start menu: open TM"/>
+  <String Id="OptionsOkButton" Value="&amp;Save choice"/>
+  <String Id="OptionsCancelButton" Value="&amp;Cancel"/>
+
+  <String Id="ProgressHeader" Value="Installation progress"/>
+  <String Id="ProgressLabel" Value="Component:"/>
+  <String Id="OverallProgressPackageText" Value="Preparing…"/>
+  <String Id="ProgressCancelButton" Value="&amp;Cancel"/>
+  <String Id="ModifyHeader" Value="TM maintenance"/>
+  <String Id="ModifyRepairButton" Value="&amp;Apply and repair"/>
+  <String Id="ModifyUninstallButton" Value="&amp;Remove"/>
+  <String Id="ModifyCancelButton" Value="&amp;Cancel"/>
+
+  <String Id="SuccessHeader" Value="Done"/>
+  <String Id="SuccessCacheHeader" Value="Components saved"/>
+  <String Id="SuccessInstallHeader" Value="TM installed"/>
+  <String Id="SuccessLayoutHeader" Value="Installer copy ready"/>
+  <String Id="SuccessModifyHeader" Value="Changes saved"/>
+  <String Id="SuccessRepairHeader" Value="TM installation repaired"/>
+  <String Id="SuccessUninstallHeader" Value="TM removed"/>
+  <String Id="SuccessUnsafeUninstallHeader" Value="TM removed"/>
+  <String Id="SuccessLaunchButton" Value="Apply to Start"/>
+  <String Id="FinishMenuSelection" Value="The main program is ready. Click &quot;Apply to Start&quot; to save the chosen mode in your profile. Closing the window leaves the personal shortcut unchanged."/>
+  <String Id="RestartMenuSelection" Value="The personal shortcut is not changed yet. After restarting, open the installer again, choose the launch mode and apply it on the last screen."/>
+  <String Id="SuccessRestartText" Value="Restart the computer to finish the installation."/>
+  <String Id="SuccessUninstallRestartText" Value="Restart the computer to finish the removal."/>
+  <String Id="SuccessRestartButton" Value="&amp;Restart"/>
+  <String Id="SuccessCloseButton" Value="&amp;Close"/>
+  <UI Control="SuccessRestartButton" Width="114"/>
+
+  <String Id="FailureHeader" Value="The operation could not be completed"/>
+  <String Id="FailureCacheHeader" Value="Failed to save components"/>
+  <String Id="FailureInstallHeader" Value="Failed to install TM"/>
+  <String Id="FailureLayoutHeader" Value="Failed to save the installer copy"/>
+  <String Id="FailureModifyHeader" Value="Failed to modify the installation"/>
+  <String Id="FailureRepairHeader" Value="Failed to repair the installation"/>
+  <String Id="FailureUninstallHeader" Value="Failed to remove TM"/>
+  <String Id="FailureUnsafeUninstallHeader" Value="Failed to remove TM"/>
+  <String Id="FailureHyperlinkLogText" Value="See the &lt;a href=&quot;#&quot;&gt;installation log&lt;/a&gt; for error details."/>
+  <String Id="FailureRestartText" Value="Restart the computer to roll back the changes."/>
+  <String Id="FailureRestartButton" Value="&amp;Restart"/>
+  <String Id="FailureCloseButton" Value="&amp;Close"/>
+  <UI Control="FailureRestartButton" Width="114"/>
+
+  <String Id="FilesInUseTitle" Value="Files in use"/>
+  <String Id="FilesInUseLabel" Value="These applications are using files that need to be updated:"/>
+  <String Id="FilesInUseNetfxCloseRadioButton" Value="&amp;Close applications."/>
+  <String Id="FilesInUseCloseRadioButton" Value="Close applications and try to relaunch them."/>
+  <String Id="FilesInUseDontCloseRadioButton" Value="&amp;Leave them open. A restart will be required."/>
+  <String Id="FilesInUseRetryButton" Value="&amp;Retry"/>
+  <String Id="FilesInUseIgnoreButton" Value="&amp;Skip"/>
+  <String Id="FilesInUseExitButton" Value="&amp;Exit"/>
+</WixLocalization>

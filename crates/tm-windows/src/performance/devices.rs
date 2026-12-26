@@ -50,7 +50,10 @@ pub(super) fn disks(
         }
     }
     for (index, (name, disk)) in disks {
-        let title = name.map_or_else(|| format!("Диск {index}"), |n| format!("Диск {n}"));
+        let title = name.map_or_else(
+            || crate::i18n::fmt_tr("Диск {0}", &[index.to_string()]),
+            |n| crate::i18n::fmt_tr("Диск {0}", &[n.to_string()]),
+        );
         let name = name.unwrap_or("");
         let mut r = Resource::new(
             disk.map_or_else(|| format!("disk-{index}"), |d| d.key.clone()),
@@ -724,11 +727,11 @@ pub(super) fn gpus(
         let adapter = adapters.iter().find(|a| a.id == id);
         let kind = adapter.map_or(Kind::Gpu, |a| a.kind);
         let title = if kind == Kind::Npu {
-            let label = format!("Нейронный процессор {npu_number}");
+            let label = crate::i18n::fmt_tr("Нейронный процессор {0}", &[npu_number.to_string()]);
             npu_number += 1;
             label
         } else {
-            let label = format!("Графический процессор {gpu_number}");
+            let label = crate::i18n::fmt_tr("Графический процессор {0}", &[gpu_number.to_string()]);
             gpu_number += 1;
             label
         };

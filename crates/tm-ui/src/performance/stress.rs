@@ -7,6 +7,7 @@ use std::{
     },
     time::Duration,
 };
+use tm_windows::i18n::{fmt_tr, tr};
 use tm_windows::performance::{
     Kind, Snapshot, Unit, benchmark,
     stress::{self, Profile, Reading, Target},
@@ -28,38 +29,43 @@ fn sequence(
 ) {
     let mut completed = 0;
     let mut skipped = 0;
-    let mut end = "Готово";
+    let mut end = tr("Готово");
     for &profile in profiles {
         if stop.load(Ordering::Relaxed) {
-            end = "Остановлено";
+            end = tr("Остановлено");
             break;
         }
         send(Message::Begin(profile));
         if profile.uses_gpu() && !has_gpu {
             skipped += 1;
-            send(Message::Status("Пропущен: нет выбранного GPU".into()));
+            send(Message::Status(tr("Пропущен: нет выбранного GPU").into()));
             continue;
         }
         match run(profile) {
             Ok(()) => {
                 completed += 1;
-                send(Message::Status("Завершён".into()));
+                send(Message::Status(tr("Завершён").into()));
             }
             Err(e) => {
                 if stop.load(Ordering::Relaxed) {
-                    end = "Остановлено";
+                    end = tr("Остановлено");
                     send(Message::Status(e));
                 } else {
-                    end = "Прервано из-за ошибки";
-                    send(Message::Status(format!("Ошибка: {e}")));
+                    end = tr("Прервано из-за ошибки");
+                    send(Message::Status(fmt_tr("Ошибка: {0}", &[e.to_string()])));
                 }
                 break;
             }
         }
     }
-    send(Message::Finished(format!(
-        "{end}. Выполнено: {completed} из {} · пропущено: {skipped}.",
-        profiles.len()
+    send(Message::Finished(fmt_tr(
+        "{0}. Выполнено: {1} из {2} · пропущено: {3}.",
+        &[
+            end.to_string(),
+            completed.to_string(),
+            profiles.len().to_string(),
+            skipped.to_string(),
+        ],
     )));
 }
 struct Job {
@@ -82,13 +88,23 @@ impl Row {
         let r = self.reading;
         let mut text = format!("{} — {}", self.profile.info().0, self.status);
         if !r.elapsed.is_zero() {
-            text.push_str(&format!(" · {:.1} с", r.elapsed.as_secs_f64()));
+            text.push_str(&fmt_tr(
+                " · {0} с",
+                &[format!("{:.1}", r.elapsed.as_secs_f64()).replace(
+                    '.',
+                    if tm_windows::i18n::current() == tm_windows::i18n::Lang::Ru {
+                        ","
+                    } else {
+                        "."
+                    },
+                )],
+            ));
         }
         if let Some(rate) = self.profile.rate(r.count, r.elapsed) {
             text.push_str(&format!(" · {rate}"));
         }
         if let Some(rate) = Profile::Dot.rate(r.cpu_work, r.elapsed) {
-            text.push_str(&format!(" · ЦП: {rate}"));
+            text.push_str(&fmt_tr(" · ЦП: {0}", &[rate]));
         }
         text
     }
@@ -193,38 +209,42 @@ impl Tool {
         let gpu_key = gpu.map(|r| r.key.clone());
         let cpu = live.resources.iter().find(|r| r.kind == Kind::Cpu);
         self.settings = format!(
-            "Стресс-тесты TM · {} · {} с на тест",
+            "Стресс-тесты TM · {0} · {1} с на тест",
             if self.series {
-                "вся серия"
+                tr("вся серия")
             } else {
                 self.profile.info().0
             },
             config.seconds
         );
         if profiles.iter().any(|p| p.uses_workers()) {
-            self.settings.push_str(&format!(
-                "\nЦП: {} · рабочих потоков: {}",
-                cpu.map_or("—", |r| &r.model),
-                config.threads
+            self.settings.push_str(&fmt_tr(
+                "\nЦП: {0} · рабочих потоков: {1}",
+                &[
+                    cpu.map_or("—", |r| &r.model).to_string(),
+                    config.threads.to_string(),
+                ],
             ));
         }
         if profiles.iter().any(|p| p.target() == Target::Memory) {
-            self.settings
-                .push_str(&format!("\nБуфер ОЗУ: {} МиБ", config.memory_mib));
+            self.settings.push_str(&fmt_tr(
+                "\nБуфер ОЗУ: {0} МиБ",
+                &[config.memory_mib.to_string()],
+            ));
         }
         if profiles.iter().any(|p| p.uses_gpu()) {
-            self.settings.push_str(&format!(
-                "\nGPU: {}",
-                gpu.map_or_else(
-                    || "недоступен".into(),
-                    |r| format!("{} ({})", r.model, r.key)
-                )
+            self.settings.push_str(&fmt_tr(
+                "\nGPU: {0}",
+                &[gpu.map_or_else(
+                    || tr("недоступен").to_string(),
+                    |r| format!("{} ({})", r.model, r.key),
+                )],
             ));
         }
         if profiles.iter().any(|p| p.target() == Target::Disk) {
-            self.settings.push_str(&format!(
-                "\nТестовый файл: 32 МиБ · {}",
-                std::env::temp_dir().display()
+            self.settings.push_str(&fmt_tr(
+                "\nТестовый файл: 32 МиБ · {0}",
+                &[std::env::temp_dir().display().to_string()],
             ));
         }
         self.rows.clear();
@@ -247,12 +267,14 @@ impl Tool {
             });
         match thread {
             Ok(_) => self.job = Some(Job { stop, rx }),
-            Err(e) => self.summary = Some(format!("Не удалось запустить тест: {e}")),
+            Err(e) => {
+                self.summary = Some(fmt_tr("Не удалось запустить тест: {0}", &[e.to_string()]))
+            }
         }
     }
     pub fn show(&mut self, ui: &mut Ui, live: &Snapshot, other_busy: bool) {
         self.poll();
-        ui.heading("Стресс-тесты ПК");
+        ui.heading(tr("Стресс-тесты ПК"));
         let active = self.active();
         let gpus = || live.resources.iter().filter(|r| r.kind == Kind::Gpu);
         if !active
@@ -263,43 +285,43 @@ impl Tool {
         }
         ui.add_enabled_ui(!active, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.selectable_value(&mut self.series, false, "Один тест");
-                ui.selectable_value(&mut self.series, true, "Все по очереди");
+                ui.selectable_value(&mut self.series, false, tr("Один тест"));
+                ui.selectable_value(&mut self.series, true, tr("Все по очереди"));
             });
             if self.series {
                 let total = Profile::ALL.len() as u32 * self.config.seconds;
-                ui.label(format!("{} тестов · до {} мин {} с под нагрузкой. При ошибке серия остановится. Если до запуска нет GPU, его тесты будут пропущены.", Profile::ALL.len(), total / 60, total % 60));
+                ui.label(fmt_tr("{0} тестов · до {1} мин {2} с под нагрузкой. При ошибке серия остановится. Если до запуска нет GPU, его тесты будут пропущены.", &[Profile::ALL.len().to_string(), (total / 60).to_string(), (total % 60).to_string()]));
             } else {
                 egui::ComboBox::from_label("Нагрузка").selected_text(self.profile.info().0)
                     .show_ui(ui, |ui| for p in Profile::ALL { ui.selectable_value(&mut self.profile, p, p.info().0); });
                 ui.label(self.profile.info().1);
             }
             ui.horizontal_wrapped(|ui| {
-                ui.label("Время на тест");
+                ui.label(tr("Время на тест"));
                 for seconds in stress::Config::DURATIONS {
-                    let label = if seconds < 60 { format!("{seconds} с") } else { format!("{} мин", seconds / 60) };
+                    let label = if seconds < 60 { fmt_tr("{0} с", &[seconds.to_string()]) } else { fmt_tr("{0} мин", &[(seconds / 60).to_string()]) };
                     ui.selectable_value(&mut self.config.seconds, seconds, label);
                 }
             });
             if self.series || self.profile.uses_workers() {
-                ui.add(egui::Slider::new(&mut self.config.threads, 1..=benchmark::parallelism()).text("Рабочие потоки ЦП"));
+                ui.add(egui::Slider::new(&mut self.config.threads, 1..=benchmark::parallelism()).text(tr("Рабочие потоки ЦП")));
             }
             if self.series || self.profile.target() == Target::Memory {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label("Буфер ОЗУ");
+                    ui.label(tr("Буфер ОЗУ"));
                     for mib in stress::Config::SIZES {
-                        ui.selectable_value(&mut self.config.memory_mib, mib, format!("{mib} МиБ"));
+                        ui.selectable_value(&mut self.config.memory_mib, mib, fmt_tr("{0} МиБ", &[mib.to_string()]));
                     }
                 });
-                ui.weak("Буфер общий для всех потоков. Лимит — четверть доступной ОЗУ на момент запуска теста.");
+                ui.weak(tr("Буфер общий для всех потоков. Лимит — четверть доступной ОЗУ на момент запуска теста."));
             }
             if self.series || self.profile.uses_gpu() {
-                egui::ComboBox::from_label("Видеокарта")
-                    .selected_text(gpus().find(|r| r.key == self.gpu).map_or("GPU недоступен", |r| &r.model))
+                egui::ComboBox::from_label(tr("Видеокарта"))
+                    .selected_text(gpus().find(|r| r.key == self.gpu).map_or(tr("GPU недоступен"), |r| &r.model))
                     .show_ui(ui, |ui| for r in gpus() { ui.selectable_value(&mut self.gpu, r.key.clone(), format!("{} · {}", r.title, r.model)); });
             }
             if self.series || self.profile.target() == Target::Disk {
-                ui.weak(format!("Временный файл 32 МиБ: {}. Удаляется после теста. В скорость входит сверка прочитанных данных.", std::env::temp_dir().display()));
+                ui.weak(fmt_tr("Временный файл 32 МиБ: {0}. Удаляется после теста. В скорость входит сверка прочитанных данных.", &[std::env::temp_dir().display().to_string()]));
             }
         });
         if let Some(job) = &self.job {
@@ -308,9 +330,9 @@ impl Tool {
                 .add_enabled(
                     !stopping,
                     egui::Button::new(if stopping {
-                        "Остановка…"
+                        tr("Остановка…")
                     } else {
-                        "Остановить тест"
+                        tr("Остановить тест")
                     }),
                 )
                 .clicked()
@@ -320,10 +342,13 @@ impl Tool {
             if let Some(row) = self.rows.last() {
                 let progress = row.reading.elapsed.as_secs_f32() / self.config.seconds as f32;
                 let total = if self.series { Profile::ALL.len() } else { 1 };
-                ui.add(egui::ProgressBar::new(progress.min(1.)).text(format!(
-                    "{} из {total} · {}",
-                    self.rows.len(),
-                    row.profile.info().0
+                ui.add(egui::ProgressBar::new(progress.min(1.)).text(fmt_tr(
+                    "{0} из {1} · {2}",
+                    &[
+                        self.rows.len().to_string(),
+                        total.to_string(),
+                        row.profile.info().0.to_string(),
+                    ],
                 )));
             }
             let cpu = live
@@ -335,11 +360,13 @@ impl Tool {
                 .find(|r| r.key == self.gpu)
                 .and_then(|r| r.diagnostics.get("gpu-temp"))
                 .and_then(|s| s.series.value);
-            ui.label(format!(
-                "ЦП: {} · GPU: {} · снимок {} с назад",
-                Unit::Celsius.format(cpu),
-                Unit::Celsius.format(gpu),
-                live.at.elapsed().as_secs()
+            ui.label(fmt_tr(
+                "ЦП: {0} · GPU: {1} · снимок {2} с назад",
+                &[
+                    Unit::Celsius.format(cpu),
+                    Unit::Celsius.format(gpu),
+                    live.at.elapsed().as_secs().to_string(),
+                ],
             ));
             ui.ctx().request_repaint_after(Duration::from_millis(200));
         } else {
@@ -348,9 +375,9 @@ impl Tool {
             if tm_fluent::accent_button(
                 ui,
                 if self.series {
-                    "Запустить серию"
+                    tr("Запустить серию")
                 } else {
-                    "Запустить тест"
+                    tr("Запустить тест")
                 },
                 !other_busy && ready,
             )
@@ -359,12 +386,12 @@ impl Tool {
                 self.start(live, ui.ctx().clone());
             }
             if other_busy {
-                ui.weak("Дождитесь окончания другого теста.");
+                ui.weak(tr("Дождитесь окончания другого теста."));
             }
         }
         if self.has_report() {
             ui.separator();
-            ui.strong("Результаты запуска");
+            ui.strong(tr("Результаты запуска"));
             ui.label(&self.settings);
             for row in &self.rows {
                 ui.label(row.line());
@@ -375,7 +402,7 @@ impl Tool {
             crate::appearance::copy_button(
                 ui,
                 "pc-stress-report",
-                "Копировать отчёт",
+                tr("Копировать отчёт"),
                 || self.report(),
             );
         }

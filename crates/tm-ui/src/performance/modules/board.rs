@@ -4,6 +4,7 @@ use eframe::egui::{
     Vec2, pos2, vec2,
 };
 use tm_fluent::{Palette, fitted_text};
+use tm_windows::i18n::{fmt_tr, tr};
 use tm_windows::performance::{Kind, memory::Dimm};
 
 const PAGE: usize = 8;
@@ -137,7 +138,7 @@ struct Caption {
 }
 impl Caption {
     fn new(index: usize, d: &Dimm) -> Self {
-        let title = format!("Слот {}", index + 1);
+        let title = fmt_tr("Слот {0}", &[(index + 1).to_string()]);
         let state = if d.empty {
             "Свободен".into()
         } else {
@@ -377,21 +378,23 @@ pub(super) fn show(ui: &mut Ui, all: &[Dimm], selected: usize) -> Option<usize> 
     if all.len() > PAGE {
         ui.horizontal_wrapped(|ui| {
             if ui
-                .add_enabled(base > 0, egui::Button::new("Назад"))
-                .on_hover_text("Предыдущие слоты")
+                .add_enabled(base > 0, egui::Button::new(tr("Назад")))
+                .on_hover_text(tr("Предыдущие слоты"))
                 .clicked()
             {
                 picked = base.checked_sub(PAGE);
             }
-            ui.label(format!(
-                "Слоты {}–{} из {}",
-                base + 1,
-                base + items.len(),
-                all.len()
+            ui.label(fmt_tr(
+                "Слоты {0}–{1} из {2}",
+                &[
+                    (base + 1).to_string(),
+                    (base + items.len()).to_string(),
+                    all.len().to_string(),
+                ],
             ));
             if ui
-                .add_enabled(base + PAGE < all.len(), egui::Button::new("Далее"))
-                .on_hover_text("Следующие слоты")
+                .add_enabled(base + PAGE < all.len(), egui::Button::new(tr("Далее")))
+                .on_hover_text(tr("Следующие слоты"))
                 .clicked()
             {
                 picked = Some(base + PAGE);

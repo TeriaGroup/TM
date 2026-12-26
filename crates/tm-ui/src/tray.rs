@@ -3,6 +3,7 @@ use std::{
     mem::size_of,
     ptr,
 };
+use tm_windows::i18n::fmt_tr;
 use windows_sys::{
     Win32::{
         Foundation::*,
@@ -123,11 +124,17 @@ impl Tray {
     pub fn update(&self, cpu: Option<f32>, memory: Option<f32>, paused: bool) {
         let format =
             |v: Option<f32>| tm_windows::performance::Unit::Percent.format(v.map(f64::from));
-        let tip = format!(
-            "Диспетчер задач{}\nЦП: {}\nПамять: {}",
-            if paused { " · пауза" } else { "" },
-            format(cpu),
-            format(memory)
+        let tip = fmt_tr(
+            "Диспетчер задач{0}\nЦП: {1}\nПамять: {2}",
+            &[
+                if paused {
+                    tm_windows::i18n::tr(" · пауза").to_string()
+                } else {
+                    String::new()
+                },
+                format(cpu),
+                format(memory),
+            ],
         );
         if *self.0.tip.borrow() == tip {
             return;

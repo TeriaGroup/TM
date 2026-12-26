@@ -63,7 +63,8 @@ impl<'a> Display<'a> {
             if hr == DXGI_ERROR_WAS_STILL_DRAWING {
                 return Ok(false);
             }
-            hr.ok().map_err(|e| format!("Вывод сцены на экран: {e}"))?;
+            hr.ok()
+                .map_err(|e| crate::i18n::fmt_tr("Вывод сцены на экран: {0}", &[e.to_string()]))?;
             Ok(hr == windows::Win32::Foundation::S_OK)
         }
     }
