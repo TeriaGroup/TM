@@ -1,0 +1,17 @@
+{
+  "extensions": {
+    ".hlsl": "cpp"
+  },
+  "exclude": [
+    ".serena/"
+  ],
+  "deprioritize": [
+    "**/regression.rs",
+    "**/tests.rs",
+    "**/tests/**",
+    "crates/tm-ui/src/shell/process/placement_test.rs",
+    "crates/tm-windows/src/details/affinity/live_test.rs",
+    "hardware/tests/**",
+    "packaging/start-menu/Contract.cs"
+  ]
+}

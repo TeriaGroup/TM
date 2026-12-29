@@ -236,25 +236,140 @@ namespace TM.Hardware {
                 }
             }
         }
-        static void WatchdogRestarts() {
-            using(var cancelled = new ManualResetEvent(false))
-            using(var fresh = new ManualResetEvent(false))
-            using(var started = new ManualResetEvent(false)) {
-                var hung = new Thread(delegate() { cancelled.WaitOne(); });
-                hung.IsBackground = true;
-                hung.Start();
-                var replacement = Host.RestartStalled(hung,cancelled,fresh,token => {
-                    if(!token.WaitOne(0)) started.Set();
+        static void WatchdogIgnoresIdle() {
+            var name=@"Local\TM.Hardware.Idle."+Guid.NewGuid().ToString("N");
+            Require(SensorWire.InFlightMs(name)==0);
+            Require(!Host.AnyStalled(new[]{name},0));
+            SensorWire.MarkReadStart(name);
+            SensorWire.MarkReadEnd(name);
+            Require(SensorWire.InFlightMs(name)==0);
+            Require(!Host.AnyStalled(new[]{name},0));
+            using(var stop=new ManualResetEvent(false))
+            using(var failed=new ManualResetEvent(false)) {
+                var producer=new Thread(()=>{
+                    try {
+                        SensorEndpoint.RunBytes(name,false,stop,()=>true,SensorWire.Capacity,()=>{
+                            failed.Set();
+                            throw new IOException("Injected read failure");
+                        });
+                    } catch(IOException) { }
                 });
+                producer.IsBackground=true;
+                producer.Start();
                 try {
-                    Require(started.WaitOne(3000));
-                    Require(fresh.WaitOne(0)==false);
-                    Console.WriteLine("Watchdog: a stalled publisher is replaced without blocking the fresh one.");
-                } finally { fresh.Set(); Require(replacement.Join(3000)); }
+                    var timeout=System.Diagnostics.Stopwatch.StartNew();
+                    bool signaled=false;
+                    while(!signaled && timeout.ElapsedMilliseconds<3000) {
+                        try {
+                            using(var refresh=EventWaitHandle.OpenExisting(name+".Refresh")) {
+                                refresh.Set();
+                                signaled=true;
+                            }
+                        } catch(WaitHandleCannotBeOpenedException) { Thread.Sleep(15); }
+                    }
+                    Require(signaled && failed.WaitOne(3000));
+                    Require(producer.Join(3000));
+                    Require(SensorWire.InFlightMs(name)==0);
+                    Require(!Host.AnyStalled(new[]{name},0));
+                } finally {
+                    stop.Set();
+                    producer.Join(3000);
+                }
             }
+            Console.WriteLine("Watchdog: idle endpoints and failed reads never trigger a stall.");
+        }
+        static void WatchdogDetectsInFlightStall() {
+            var name=@"Local\TM.Hardware.Stall."+Guid.NewGuid().ToString("N");
+            using(var stop=new ManualResetEvent(false))
+            using(var entered=new ManualResetEvent(false))
+            using(var release=new ManualResetEvent(false))
+            using(var cancelWatchdog=new ManualResetEvent(false))
+            using(var stalled=new ManualResetEvent(false)) {
+                var producer=new Thread(()=>{
+                    SensorEndpoint.Run(name,false,stop,()=>true,()=>{
+                        entered.Set();
+                        release.WaitOne(5000);
+                        return new Frame{stamp=SensorWire.Now,mode="driver",memory="unavailable"};
+                    });
+                });
+                producer.IsBackground=true;
+                producer.Start();
+                var watcher=new Thread(()=>{
+                    Host.RunWatchdog(cancelWatchdog,new[]{name},250,50,()=>stalled.Set());
+                });
+                watcher.IsBackground=true;
+                watcher.Start();
+                try {
+                    var timeout=System.Diagnostics.Stopwatch.StartNew();
+                    bool signaled=false;
+                    while(!signaled && timeout.ElapsedMilliseconds<3000) {
+                        try {
+                            using(var refresh=EventWaitHandle.OpenExisting(name+".Refresh")) {
+                                refresh.Set();
+                                signaled=true;
+                            }
+                        } catch(WaitHandleCannotBeOpenedException) { Thread.Sleep(15); }
+                    }
+                    Require(signaled && entered.WaitOne(3000));
+                    Require(stalled.WaitOne(3000));
+                } finally {
+                    release.Set();
+                    stop.Set();
+                    cancelWatchdog.Set();
+                    Require(watcher.Join(3000));
+                    Require(producer.Join(3000));
+                    Require(SensorWire.InFlightMs(name)==0);
+                }
+            }
+            Console.WriteLine("Watchdog: detects a genuine in-flight read stall and clears after exit.");
+        }
+        static void SupervisorRestartsChild() {
+            int launches=0, stopCalls=0;
+            using(var stop=new ManualResetEvent(false))
+            using(var secondStarted=new ManualResetEvent(false)) {
+                var supervisor=new Thread(()=>{
+                    Host.Supervise(stop,()=>{
+                        int n=Interlocked.Increment(ref launches);
+                        var info=new System.Diagnostics.ProcessStartInfo{
+                            FileName=Environment.GetEnvironmentVariable("COMSPEC") ?? "cmd.exe",
+                            Arguments=n==1 ? "/c exit 1" : "/c more",
+                            UseShellExecute=false,
+                            CreateNoWindow=true,
+                            RedirectStandardInput=n!=1,
+                        };
+                        var p=System.Diagnostics.Process.Start(info);
+                        if(n==2) secondStarted.Set();
+                        return p;
+                    },child=>{
+                        Interlocked.Increment(ref stopCalls);
+                        try { child.StandardInput.Close(); } catch { }
+                        try {
+                            if(!child.WaitForExit(2000)) {
+                                child.Kill();
+                                child.WaitForExit(2000);
+                            }
+                        } catch { }
+                    },100);
+                });
+                supervisor.IsBackground=true;
+                supervisor.Start();
+                try {
+                    Require(secondStarted.WaitOne(5000));
+                    Require(Volatile.Read(ref launches)==2);
+                    stop.Set();
+                    Require(supervisor.Join(3000));
+                    Require(Volatile.Read(ref stopCalls)==1);
+                } finally {
+                    stop.Set();
+                    supervisor.Join(3000);
+                }
+            }
+            Console.WriteLine("Supervisor: restarts exited collector child and stops cleanly on service stop.");
         }
         static void Main(){
-            WatchdogRestarts();
+            WatchdogIgnoresIdle();
+            WatchdogDetectsInFlightStall();
+            SupervisorRestartsChild();
             try {
                 var interval=NetworkEndpoint.Capture(new byte[NetworkEndpoint.Capacity-8]);
                 Require(System.Text.Encoding.UTF8.GetString(interval.Array,interval.Offset,interval.Count)=="null");

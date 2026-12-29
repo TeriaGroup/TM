@@ -60,9 +60,14 @@ namespace TM.Hardware {
                         continue;
                     }
                     if(idle!=null)since.Restart();
-                    var bytes=read();
+                    ArraySegment<byte> bytes;
+                    SensorWire.MarkReadStart(name);
+                    try {
+                        bytes=read();
+                    } finally {
+                        SensorWire.MarkReadEnd(name);
+                    }
                     if(bytes.Count>=2 && bytes.Count<=capacity-8) SensorWire.Publish(view,notice,ref seq,bytes);
-                    SensorWire.MarkPublished(name);
                     if(stop.WaitOne(450))break;
                 }
             }

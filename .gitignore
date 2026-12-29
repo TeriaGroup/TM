@@ -1,1 +1,39 @@
+# Rust / Cargo
 /target/
+**/*.rs.bk
+
+# CodeGraph (index DB, WAL/SHM journals, daemon pid/sockets, logs, WSL/multi-env siblings)
+/.codegraph/
+/.codegraph-*/
+
+# Serena local cache & overrides (.serena/project.yml stays tracked)
+/.serena/cache/
+/.serena/project.local.yml
+
+# .NET / C# / WiX / Packaging build artifacts
+**/bin/
+**/obj/
+*.wixobj
+*.wixpdb
+*.msi
+*.cab
+*.pdb
+*.user
+*.suo
+.vs/
+
+# Python (packaging/build.py)
+__pycache__/
+*.py[cod]
+
+# Local documentation (keep only root README.md and README.ru.md in Git)
+/docs/
+
+# Editors, OS & temporary files
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
+.DS_Store
+*.tmp
+*.log

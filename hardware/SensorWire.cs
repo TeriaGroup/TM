@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO.MemoryMappedFiles;
 using System.Text;
 using System.Threading;
@@ -24,6 +26,12 @@ namespace TM.Hardware {
     internal static class SensorWire {
         internal const int Capacity=128*1024;
         internal static long Now {get{return (DateTime.UtcNow.Ticks-621355968000000000L)/10000;}}
+        internal static long MonoMs {
+            get {
+                long t=Stopwatch.GetTimestamp(), f=Stopwatch.Frequency;
+                return (t/f)*1000 + (t%f)*1000/f;
+            }
+        }
         internal static byte[] Encode(Frame frame) {
             var serializer=new JavaScriptSerializer{MaxJsonLength=1024*1024};
             while(true) {
@@ -34,15 +42,19 @@ namespace TM.Hardware {
                 else return new byte[0];
             }
         }
-        static readonly System.Collections.Concurrent.ConcurrentDictionary<string,long> PublishedAt=
-        new System.Collections.Concurrent.ConcurrentDictionary<string,long>();
-    internal static void MarkPublished(string name) {
-        PublishedAt[name]=Now;
-    }
-    internal static long AgeMs(string name) {
-        long at;
-        return PublishedAt.TryGetValue(name,out at) ? Now-at : long.MaxValue;
-    }
+        static readonly ConcurrentDictionary<string,long> ReadingSince=
+            new ConcurrentDictionary<string,long>();
+        internal static void MarkReadStart(string name) {
+            ReadingSince[name]=MonoMs;
+        }
+        internal static void MarkReadEnd(string name) {
+            long ignored;
+            ReadingSince.TryRemove(name,out ignored);
+        }
+        internal static long InFlightMs(string name) {
+            long started;
+            return ReadingSince.TryGetValue(name,out started) ? Math.Max(0,MonoMs-started) : 0;
+        }
     internal static void Publish(MemoryMappedViewAccessor view,EventWaitHandle notice,ref int sequence,ArraySegment<byte> bytes) {
             // Odd: being written. Even, nonzero: complete. Signal only after committing the body.
             if(sequence==-2)sequence=0;

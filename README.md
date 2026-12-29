@@ -14,6 +14,7 @@ TM shows processes and devices in one window. Per process it reports CPU, memory
 - **Battery.** Remaining energy, full-charge capacity, design capacity, wear, charge cycles, manufacture date, serial number and temperature.
 - **Tests.** Memory and cache speed, the TM 3D v1 benchmark, a 4K load with VRAM verification and a visible scene, and 13 stress tests for the CPU, RAM, GPU and disk. Tests run one at a time or as a series. Progress, results and a copyable report stay in the window.
 - **Updates.** The installed copy checks GitHub releases and can update itself when TM closes.
+- **Languages.** Bilingual interface (English & Russian) with automatic detection from Windows language settings or manual switching in Settings.
 
 ## Installation
 
@@ -49,5 +50,3 @@ The script writes the installer to `target/release/TM-Setup.exe`. The `--offline
 | `tm-fluent` | Shared widgets, interface theme and palette |
 | `packaging/start-menu/guard` | Installer DLL with Start menu shortcut checks |
 | `hardware/*.cs` | C# sources of the sensor service |
-
-A detailed description of data flows and dependencies lives in [the architecture documentation](docs/architecture/README.md).

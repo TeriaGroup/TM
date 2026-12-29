@@ -25,7 +25,7 @@ namespace TM.Hardware {
         Frame recentController;
         readonly NvidiaThermals nvidia=new NvidiaThermals();
         string mode;
-        DateTime opened, lastSample, inventoryAt;
+        long openedMs=-1, lastSampleMs=-1, inventoryAtMs=-1;
         Task<Inventory> inventory;
         readonly CancellationTokenSource closing=new CancellationTokenSource();
         internal Collector(bool privileged,bool graphics) { this.privileged=privileged;this.graphics=graphics; }
@@ -66,13 +66,13 @@ namespace TM.Hardware {
             } finally { Monitor.Exit(trained); }
         }
         void Open() {
-            var now=DateTime.UtcNow;
+            long nowMs=SensorWire.MonoMs;
             // Never publish the library's placeholder CPU values when the driver is unavailable.
             string next=!privileged?"user": DriverRunning()?"driver":"driver-missing";
             if(computer!=null && (next==mode || (inventory!=null && !inventory.IsCompleted))) return;
             if(computer!=null) {controllerId=null;lock(trained){trained.Dispose();recentController=null;}nvidia.Dispose();computer.Close();computer=null;inventory=null;}
-            if(mode==next && (now-opened).TotalSeconds<10) return;
-            opened=now;mode=next;lastSample=DateTime.MinValue;
+            if(mode==next && openedMs>=0 && nowMs-openedMs<10000) return;
+            openedMs=nowMs;mode=next;lastSampleMs=-1;
             var c=new Computer{IsGpuEnabled=graphics,IsCpuEnabled=mode=="driver",IsMemoryEnabled=mode=="driver"};
             try { c.Open();computer=c; } catch { c.Close(); }
         }
@@ -157,7 +157,8 @@ namespace TM.Hardware {
         internal Frame Read() {
             try { Open(); } catch { }
             var frame=new Frame{mode=computer==null?"unavailable":mode,memory="unavailable",nvidia="unavailable"};
-            var t=DateTime.UtcNow;
+            long nowMs=SensorWire.MonoMs;
+            bool powerReady=lastSampleMs>=0 && nowMs-lastSampleMs<=8000;
             // Keep live controller readings ahead of optional GPU detail within the wire budget.
             if(privileged && mode=="driver"){
                 if(computer!=null){
@@ -165,7 +166,7 @@ namespace TM.Hardware {
                     var cpus=computer.Hardware.OfType<GenericCpu>().Take(2).ToArray();
                     controllerId=cpus.Length==1?cpus[0].CpuId.SelectMany(x=>x).FirstOrDefault():null;
                     SampleController(frame);
-                    if(inventory!=null && inventory.Status==TaskStatus.RanToCompletion && (t-inventoryAt).TotalMinutes<5)
+                    if(inventory!=null && inventory.Status==TaskStatus.RanToCompletion && inventoryAtMs>=0 && nowMs-inventoryAtMs<300000)
                         foreach(var pmic in inventory.Result.Power)pmic.Read(frame);
                 }
                 nvidia.Read(frame,true);
@@ -188,16 +189,16 @@ namespace TM.Hardware {
                         foreach(var s in h.Sensors) {
                              if(h.HardwareType==HardwareType.Cpu) {
                                  if(!intel || s.Max.HasValue)
-                                     Cpu(frame,socket,intel,s.SensorType,s.Name,s.Value,(t-lastSample).TotalSeconds<=8);
+                                     Cpu(frame,socket,intel,s.SensorType,s.Name,s.Value,powerReady);
                              }
                             else if(s.Max.HasValue) Gpu(frame,h.HardwareType,device,h.Name,s.SensorType,s.Name,s.Value);
                         }
                     } catch { /* Some adapters disappear while the computer is running. */ }
                 }
             }
-            lastSample=t;
-            if(privileged && (inventory==null || (inventory.IsCompleted && (t-inventoryAt).TotalMinutes>=5))) {
-                inventoryAt=t;
+            lastSampleMs=nowMs;
+            if(privileged && (inventory==null || (inventory.IsCompleted && (inventoryAtMs<0 || nowMs-inventoryAtMs>=300000)))) {
+                inventoryAtMs=nowMs;
                 var useBus=computer!=null && mode=="driver";
                 inventory=Task.Run(()=>MemoryInventory.Read(useBus,closing.Token));
             }
