@@ -168,7 +168,7 @@ pub struct Series {
     pub limit: Option<f64>,
 }
 impl Series {
-    fn new(
+    pub fn new(
         key: impl Into<String>,
         label: impl Into<String>,
         unit: Unit,

@@ -53,6 +53,7 @@ pub struct Settings {
     remember_last: bool,
     last_work: usize,
     pub graphs: crate::performance::GraphPreferences,
+    pub performance: crate::performance::PerformanceWorkspace,
     pub on_top: bool,
     pub minimize_on_switch: bool,
     pub hide_minimized: bool,
@@ -78,6 +79,7 @@ impl Default for Settings {
             remember_last: false,
             last_work: 0,
             graphs: Default::default(),
+            performance: Default::default(),
             on_top: false,
             minimize_on_switch: false,
             hide_minimized: false,
@@ -249,6 +251,19 @@ mod tests {
         assert!(old.hwinfo_fallback && old.interval().is_none());
         old.toggle_updates();
         assert_eq!(old.interval(), Some(Duration::from_secs(1)));
+        assert_eq!(
+            old.performance,
+            crate::performance::PerformanceWorkspace::default()
+        );
+        old.performance.hide_inactive_devices = false;
+        old.performance.pinned_devices.push("gpu-0".into());
+        let saved = serde_json::to_vec(&old).unwrap();
+        let reloaded: Settings = serde_json::from_slice(&saved).unwrap();
+        assert!(!reloaded.performance.hide_inactive_devices);
+        assert_eq!(
+            reloaded.performance.pinned_devices,
+            vec!["gpu-0".to_owned()]
+        );
         assert_eq!(old.launch_page(), Page::Services);
     }
     #[test]

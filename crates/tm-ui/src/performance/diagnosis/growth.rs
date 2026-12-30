@@ -43,6 +43,8 @@ pub(super) struct Delta {
     pub commit: Option<i128>,
     pub resident: Option<i128>,
     pub new: Option<usize>,
+    pub current_commit: Option<u64>,
+    pub current_resident: Option<u64>,
 }
 impl History {
     pub fn ingest(&mut self, at: Instant, rows: &[ProcessMemory]) {
@@ -64,11 +66,18 @@ impl History {
         self.latest = Some((at, groups));
     }
     pub fn compare(&self) -> Option<(Duration, Vec<Delta>)> {
+        self.compare_window(Duration::from_secs(300))
+    }
+
+    pub fn compare_window(&self, target: Duration) -> Option<(Duration, Vec<Delta>)> {
         let (end, now) = self.latest.as_ref()?;
-        let (start, before) = self
-            .checkpoints
-            .iter()
-            .min_by_key(|(t, _)| (*end - *t).abs_diff(Duration::from_secs(300)))?;
+        let (start, before) = if target == Duration::MAX {
+            self.checkpoints.front()?
+        } else {
+            self.checkpoints
+                .iter()
+                .min_by_key(|(t, _)| (*end - *t).abs_diff(target))?
+        };
         if end == start {
             return None;
         }
@@ -99,6 +108,8 @@ impl History {
                     commit,
                     resident,
                     new,
+                    current_commit: b.map_or(Some(0), |g| g.commit),
+                    current_resident: b.map_or(Some(0), |g| g.resident),
                 });
             }
         }

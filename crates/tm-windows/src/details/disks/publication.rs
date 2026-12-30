@@ -1,7 +1,9 @@
 //! The desktop requests a fixed read-only publication. Only known paging files
 //! and validated issuing process instances leave the service.
 use super::DiskSampler;
-use crate::performance::paging::{FileRate, IoStatus, Paging, ProcessMemory, Reader};
+use crate::performance::paging::{
+    FileRate, IoStatus, Paging, ProcessMemory, ProcessPageBreakdown, Reader,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     cell::RefCell,
@@ -19,10 +21,13 @@ struct Frame {
     io: IoStatus,
     files: Vec<(String, Option<FileRate>)>,
     issuers: Vec<(u32, u64, FileRate)>,
+    #[serde(default)]
+    breakdowns: Vec<(u32, u64, ProcessPageBreakdown)>,
 }
 struct Service {
     files: Reader,
     processes: super::super::system::Reader,
+    page_state: super::super::page_state::Scanner,
     trace: Option<DiskSampler>,
     retry: Option<Instant>,
 }
@@ -31,6 +36,7 @@ impl Service {
         Self {
             files: Reader::new(),
             processes: Default::default(),
+            page_state: Default::default(),
             trace: None,
             retry: None,
         }
@@ -48,12 +54,34 @@ impl Service {
                 || DiskSampler::start_trace(Some(&p), true),
             );
         }
+        let seeds = self.processes.read().unwrap_or_default();
+        const MIN_SCAN_DIFF: u64 = 64 * 1024;
+        let scan_targets: Vec<tm_core::ProcessKey> = seeds
+            .iter()
+            .filter_map(|r| {
+                let s = r.stats.as_ref()?;
+                if r.pid <= 4 || r.name.eq_ignore_ascii_case("Memory Compression") {
+                    return None;
+                }
+                if s.commit.saturating_sub(s.private_ws.unwrap_or(0)) < MIN_SCAN_DIFF {
+                    return None;
+                }
+                Some(tm_core::ProcessKey {
+                    pid: r.pid,
+                    created_at: Some(s.created?),
+                })
+            })
+            .collect();
+        self.page_state.update_targets(scan_targets);
+        let breakdowns: Vec<(u32, u64, ProcessPageBreakdown)> = self
+            .page_state
+            .snapshot()
+            .into_iter()
+            .filter_map(|(key, bd)| Some((key.pid, key.created_at?, bd)))
+            .collect();
         if let Some(trace) = &mut self.trace {
             trace.watch(&p);
-            p.processes = self
-                .processes
-                .read()
-                .unwrap_or_default()
+            p.processes = seeds
                 .into_iter()
                 .filter_map(|r| {
                     let key = tm_core::ProcessKey {
@@ -66,6 +94,7 @@ impl Service {
                         commit: None,
                         private_ws: None,
                         page_io: None,
+                        breakdown: None,
                     })
                 })
                 .collect();
@@ -86,6 +115,7 @@ impl Service {
                 .iter()
                 .filter_map(|r| Some((r.key.pid, r.key.created_at?, r.page_io?)))
                 .collect(),
+            breakdowns,
         }
     }
 }
@@ -111,6 +141,13 @@ unsafe extern "system" fn TmCapturePaging(output: *mut u8, capacity: usize) -> u
     let Ok(mut bytes) = serde_json::to_vec(&frame) else {
         return 0;
     };
+    if bytes.len() > capacity {
+        frame.breakdowns.clear();
+        let Ok(compact) = serde_json::to_vec(&frame) else {
+            return 0;
+        };
+        bytes = compact;
+    }
     if bytes.len() > capacity {
         frame.issuers.clear();
         let Ok(compact) = serde_json::to_vec(&frame) else {
@@ -209,6 +246,18 @@ fn apply(p: &mut Paging, f: Frame, now: u64) -> bool {
     p.io_interval = f
         .interval
         .filter(|v| !v.is_zero() && *v <= crate::performance::paging::MAX_RATE_GAP);
+    if !f.breakdowns.is_empty() {
+        let breakdowns: HashMap<_, _> = f
+            .breakdowns
+            .into_iter()
+            .map(|(pid, born, bd)| ((pid, Some(born)), bd))
+            .collect();
+        for process in &mut p.processes {
+            if let Some(bd) = breakdowns.get(&(process.key.pid, process.key.created_at)) {
+                process.breakdown = Some(*bd);
+            }
+        }
+    }
     if f.io != IoStatus::Live {
         return true;
     }
@@ -255,6 +304,7 @@ mod tests {
             io: IoStatus::Live,
             files: vec![(path.into(), Some(FileRate::default()))],
             issuers: vec![],
+            breakdowns: vec![],
         };
         let mut p = make_paging();
         receive(&mut p, None, &mut since, at, wall);
@@ -286,6 +336,7 @@ mod tests {
             io: IoStatus::Live,
             files: vec![(path.into(), Some(reading))],
             issuers: vec![(42, 500, reading)],
+            breakdowns: vec![],
         };
         let desktop = |created_at| Paging {
             files: Some(vec![PageFile {
@@ -307,6 +358,7 @@ mod tests {
                 commit: None,
                 private_ws: None,
                 page_io: None,
+                breakdown: None,
             }],
             ..Default::default()
         };

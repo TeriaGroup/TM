@@ -1,5 +1,6 @@
 mod bench;
 mod chart;
+mod dashboard;
 mod devices;
 pub(crate) mod diagnosis;
 mod disk_temperature;
@@ -12,18 +13,22 @@ mod lab;
 mod modules;
 mod paging;
 mod profile;
+mod recorder;
 #[cfg(test)]
 mod regression;
 mod sample_plot;
 mod stress;
+mod workspace;
+
+pub use workspace::PerformanceWorkspace;
 
 use chart::Chart;
 use eframe::egui::{self, Align, Color32, Layout, Rect, RichText, Sense, Ui, Vec2};
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     time::Instant,
 };
-use tm_windows::i18n::tr;
+use tm_windows::i18n::{fmt_tr, tr};
 use tm_windows::performance::{Kind, Resource, Series, Snapshot, Unit};
 
 type History = VecDeque<(Instant, Option<f64>)>;
@@ -156,6 +161,12 @@ pub struct Performance {
     mini_graphs: bool,
     gpu_engines: BTreeMap<String, Vec<String>>,
     launch_error: Option<String>,
+    workspace: PerformanceWorkspace,
+    activity: workspace::DeviceActivityTracker,
+    dashboard: dashboard::DashboardState,
+    sensor_recorder: recorder::SensorRecorder,
+    show_hidden_devices: bool,
+    show_all_basic_details: BTreeSet<String>,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CpuView {
@@ -192,6 +203,12 @@ impl Default for Performance {
             mini_graphs: true,
             gpu_engines: BTreeMap::new(),
             launch_error: None,
+            workspace: PerformanceWorkspace::default(),
+            activity: workspace::DeviceActivityTracker::default(),
+            dashboard: dashboard::DashboardState::default(),
+            sensor_recorder: recorder::SensorRecorder::default(),
+            show_hidden_devices: false,
+            show_all_basic_details: BTreeSet::new(),
         }
     }
 }
@@ -227,6 +244,18 @@ impl Performance {
         self.mini_graphs = p.mini_graphs;
         self.summary = p.summary;
     }
+    pub fn workspace(&self) -> PerformanceWorkspace {
+        let mut ws = self.workspace.clone();
+        ws.prefer_dashboard = self.selected == workspace::DASHBOARD_KEY;
+        ws
+    }
+    pub fn apply_workspace(&mut self, ws: PerformanceWorkspace) {
+        let prefer = ws.prefer_dashboard;
+        self.workspace = ws;
+        if prefer {
+            self.selected = workspace::DASHBOARD_KEY.into();
+        }
+    }
     pub fn preferred_device_width(&self) -> f32 {
         self.devices.preferred
     }
@@ -238,6 +267,8 @@ impl Performance {
         if self.latest.as_ref().is_some_and(|last| last.at > s.at) {
             return;
         }
+        self.activity.observe(&s);
+        self.paging.observe(&s);
         if self
             .missing_device
             .as_ref()
@@ -245,7 +276,8 @@ impl Performance {
         {
             self.missing_device = None;
         }
-        if !s.resources.iter().any(|r| r.key == self.selected)
+        if self.selected != workspace::DASHBOARD_KEY
+            && !s.resources.iter().any(|r| r.key == self.selected)
             && let Some(previous) = self
                 .latest
                 .as_ref()
@@ -279,6 +311,15 @@ impl Performance {
                 }
                 points.push_back((s.at, series.value.filter(|v| v.is_finite())));
             }
+            if r.kind == Kind::Disk
+                && let Some(temp) = r.diagnostics.disk_temperatures.get(&0)
+            {
+                let points = history.entry(workspace::DISK_TEMP_KEY.into()).or_default();
+                if points.back().is_some_and(|(at, _)| *at == s.at) {
+                    points.pop_back();
+                }
+                points.push_back((s.at, Some(f64::from(temp.celsius))));
+            }
             history.retain(|_, points| {
                 let present = points.back().is_some_and(|(at, _)| *at == s.at);
                 if !present {
@@ -299,6 +340,7 @@ impl Performance {
             .retain(|key, _| s.resources.iter().any(|r| r.key == *key));
         self.sensor_sources
             .retain(|key, _| self.history.contains_key(key));
+        self.sensor_recorder.ingest(&s);
         self.latest = Some(s);
     }
 
@@ -312,13 +354,23 @@ impl Performance {
             return false;
         };
         match (target, r.kind) {
-            (D::Stress, Kind::Cpu) => self.lab.set_tab(Kind::Cpu, lab::Tab::Stress),
-            (D::GraphicsTest, Kind::Gpu) => self.lab.set_tab(Kind::Gpu, lab::Tab::GraphicsTest),
+            (D::Stress, Kind::Cpu) => {
+                self.workspace.mode = workspace::ExperienceMode::Expert;
+                self.lab.set_tab(Kind::Cpu, lab::Tab::Stress);
+            }
+            (D::GraphicsTest, Kind::Gpu) => {
+                self.workspace.mode = workspace::ExperienceMode::Expert;
+                self.lab.set_tab(Kind::Gpu, lab::Tab::GraphicsTest);
+            }
             (D::Sensors, Kind::Cpu | Kind::Gpu) | (D::Smart, Kind::Disk) => {
                 self.lab.set_tab(r.kind, lab::Tab::Sensors)
             }
-            (D::Profile, Kind::Cpu | Kind::Gpu) => self.lab.set_tab(r.kind, lab::Tab::Profile),
+            (D::Profile, Kind::Cpu | Kind::Gpu) => {
+                self.workspace.mode = workspace::ExperienceMode::Expert;
+                self.lab.set_tab(r.kind, lab::Tab::Profile);
+            }
             (D::MemoryTest | D::ScalingTest | D::HashTest, Kind::Memory) => {
+                self.workspace.mode = workspace::ExperienceMode::Expert;
                 self.paging.tab = paging::Tab::Test;
                 self.bench.select(match target {
                     D::HashTest => bench::Test::Hash,
@@ -326,9 +378,14 @@ impl Performance {
                     _ => bench::Test::Standard,
                 });
             }
-            (D::Modules, Kind::Memory) => self.paging.tab = paging::Tab::Modules,
+            (D::Modules, Kind::Memory) => {
+                self.workspace.mode = workspace::ExperienceMode::Expert;
+                self.paging.tab = paging::Tab::Modules;
+            }
             (D::Paging, Kind::Memory) => self.paging.tab = paging::Tab::Paging,
-            (D::Diagnosis, Kind::Memory) => self.paging.tab = paging::Tab::Diagnosis,
+            (D::Diagnosis, Kind::Memory) => {
+                self.paging.tab = paging::Tab::Diagnosis;
+            }
             (D::Overview, Kind::Memory) => self.paging.tab = paging::Tab::Overview,
             (D::Overview, k) => self.lab.set_tab(k, lab::Tab::Overview),
             _ => return false,
@@ -468,7 +525,11 @@ impl Performance {
                 q.split_whitespace().all(|s| text.contains(s))
             })
             .collect();
-        if visible.is_empty() {
+        let show_dashboard = q.is_empty()
+            || ["сводка", "dashboard", "главная", "датчики", "sensors"]
+                .iter()
+                .any(|kw| kw.contains(&q));
+        if visible.is_empty() && !show_dashboard {
             tm_fluent::notice(
                 ui,
                 tm_fluent::Tone::Info,
@@ -482,26 +543,43 @@ impl Performance {
             );
             return;
         }
-        if !visible.iter().any(|r| r.key == self.selected) {
-            self.selected.clone_from(
-                &visible
-                    .iter()
-                    .copied()
-                    .find(|r| r.kind == Kind::Cpu)
-                    .unwrap_or(visible[0])
-                    .key,
-            );
+        if self.selected != workspace::DASHBOARD_KEY
+            && !visible.iter().any(|r| r.key == self.selected)
+        {
+            if let Some(target) = visible
+                .iter()
+                .copied()
+                .find(|r| r.kind == Kind::Cpu)
+                .or_else(|| visible.first().copied())
+            {
+                self.selected.clone_from(&target.key);
+            } else {
+                self.selected = workspace::DASHBOARD_KEY.into();
+            }
+        } else if self.selected == workspace::DASHBOARD_KEY
+            && !q.is_empty()
+            && !show_dashboard
+            && let Some(target) = visible
+                .iter()
+                .copied()
+                .find(|r| r.kind == Kind::Cpu)
+                .or_else(|| visible.first().copied())
+        {
+            self.selected.clone_from(&target.key);
         }
         let auto_selection = self.selected.clone();
         let pane = self
             .devices
             .separator(ui, ui.available_rect_before_wrap(), self.summary);
         if pane.is_none() {
-            let title = s
-                .resources
-                .iter()
-                .find(|r| r.key == self.selected)
-                .map_or("Оборудование", |r| r.title.as_str());
+            let title = if self.selected == workspace::DASHBOARD_KEY {
+                tr("Сводка")
+            } else {
+                s.resources
+                    .iter()
+                    .find(|r| r.key == self.selected)
+                    .map_or("Оборудование", |r| r.title.as_str())
+            };
             egui::Frame::new()
                 .inner_margin(egui::Margin {
                     left: 10,
@@ -515,6 +593,13 @@ impl Performance {
                         .truncate()
                         .selected_text(title)
                         .show_ui(ui, |ui| {
+                            if show_dashboard {
+                                ui.selectable_value(
+                                    &mut self.selected,
+                                    workspace::DASHBOARD_KEY.into(),
+                                    tr("Сводка"),
+                                );
+                            }
                             for r in &visible {
                                 let label = if r.model.is_empty() || r.title == r.model {
                                     r.title.clone()
@@ -530,6 +615,15 @@ impl Performance {
             if let Some(width) = pane {
                 let spacing = ui.spacing().item_spacing.x;
                 ui.spacing_mut().item_spacing.x = 0.0;
+                let mut sidebar = devices::SidebarConfig {
+                    workspace: &mut self.workspace,
+                    activity: &self.activity,
+                    show_hidden: &mut self.show_hidden_devices,
+                    show_dashboard,
+                    search_active: !q.is_empty(),
+                    recording: self.sensor_recorder.active(),
+                    dashboard_summary: workspace::dashboard_summary(s),
+                };
                 devices::Cards {
                     resources: &visible,
                     history,
@@ -537,9 +631,32 @@ impl Performance {
                     seconds: self.seconds,
                     mini_graphs: self.mini_graphs,
                 }
-                .show(ui, width, &mut self.selected, spacing);
+                .show(ui, width, &mut self.selected, spacing, Some(&mut sidebar));
                 ui.add_space(devices::GAP);
                 ui.spacing_mut().item_spacing.x = spacing;
+            }
+            if self.selected == workspace::DASHBOARD_KEY {
+                ui.vertical(|ui| {
+                    ui.set_width(ui.available_width());
+                    let act = dashboard::show(
+                        ui,
+                        &mut self.dashboard,
+                        &mut self.workspace,
+                        &mut self.sensor_recorder,
+                        s,
+                        history,
+                        &mut self.seconds,
+                        &mut self.grid,
+                        &mut self.mini_graphs,
+                        &mut self.summary,
+                        &mut freeze,
+                        &mut self.launch_error,
+                    );
+                    if let Some(target) = act.navigate_to {
+                        self.selected = target;
+                    }
+                });
+                return;
             }
             let Some(r) = s.resources.iter().find(|r| r.key == self.selected) else {
                 return;
@@ -562,7 +679,7 @@ impl Performance {
                              ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                   ui.menu_button(tr("Вид"), |ui| {egui::ScrollArea::vertical().id_salt("performance-views").max_height((ui.ctx().screen_rect().height()-40.).max(50.)).show(ui,|ui|{
                                      ui.checkbox(&mut freeze,tr("Зафиксировать снимок")).on_hover_text(tr("Остановить на текущем снимке графики и значения. Новые замеры продолжат собираться в фоне."));
-                                     let tab=self.paging.tab.visible(self.summary);
+                                     let tab=self.paging.tab.visible(self.summary, self.workspace.mode);
                                      let graphics=r.kind==Kind::Gpu && !self.summary && self.lab.selected(Kind::Gpu)==lab::Tab::GraphicsTest;
                                      let stress=r.kind==Kind::Cpu && !self.summary && self.lab.selected(Kind::Cpu)==lab::Tab::Stress;
                                      let can_copy=if stress{self.stress.has_report()}else if graphics{self.graphics_test.has_report(&r.key)}else{r.kind!=Kind::Memory||tab!=paging::Tab::Test||self.bench.has_report()};
@@ -582,6 +699,7 @@ impl Performance {
                                     ui.checkbox(&mut self.grid, tr("Сетка графика")).on_hover_text(tr("Показывать координатную сетку на графиках производительности."));
                                     ui.checkbox(&mut self.mini_graphs, tr("Мини-графики устройств")).on_hover_text(tr("Показывать мини-графики устройств в списке слева."));
                                     ui.checkbox(&mut self.summary, tr("Только графики")).on_hover_text(tr("Скрыть карточки устройств и оставить только графики выбранного устройства."));
+                                    ui.checkbox(&mut self.workspace.hide_inactive_devices, tr("Скрывать неактивные устройства")).on_hover_text(tr("Сворачивать отключённые сетевые адаптеры, пустые vSwitch и USB-слоты без диска."));
                                     if r.kind == Kind::Cpu {
                                         ui.radio_value(
                                             &mut self.cpu_mode,
@@ -624,6 +742,7 @@ impl Performance {
                                  })
                                 .response
                                 .on_hover_text("Параметры графиков");
+                                dashboard::mode_switch(ui, &mut self.workspace.mode);
                                 if wide_title && !r.model.is_empty() {
                                      ui.allocate_ui_with_layout(egui::vec2(ui.available_width()*0.42,24.),Layout::right_to_left(Align::Center),|ui|ui.add(
                                          egui::Label::new(RichText::new(&r.model).size(16.0))
@@ -651,11 +770,11 @@ impl Performance {
                         }
                         ui.add_space(8.0);
                           let advanced=if self.summary {lab::Tab::Overview}else if r.kind==Kind::Memory {
-                            self.paging.tabs(ui,&s.paging);
+                            self.paging.tabs(ui,&s.paging, self.workspace.mode);
                             if !self.summary && self.paging.tab==paging::Tab::Overview {ui.label(RichText::new("Задержите указатель на показателе. Щелчок или Enter закрепит пояснение.").small().weak());}
                              lab::Tab::Overview
-                         }else{self.lab.tabs(ui,r.kind)};
-                         let view_tab=self.paging.tab.visible(self.summary);
+                         }else{self.lab.tabs(ui,r.kind, self.workspace.mode)};
+                         let view_tab=self.paging.tab.visible(self.summary, self.workspace.mode);
                          ui.spacing_mut().scroll=egui::style::ScrollStyle::solid();
                          egui::ScrollArea::vertical()
                             .scroll_bar_visibility(if r.kind==Kind::Memory && view_tab==paging::Tab::Modules {
@@ -665,8 +784,8 @@ impl Performance {
                             .auto_shrink([false, false])
                             .show_viewport(ui, |ui, viewport| {
                                  if r.kind==Kind::Memory {match view_tab{
-                                     paging::Tab::Diagnosis=>{self.diagnosis.show(ui,&self.recorder,self.episode_hotkey);return;}
-                                     paging::Tab::Paging=>{self.paging.show(ui,s,r,history,self.seconds,self.grid,self.summary,&mut self.help,&mut self.selected);return;}
+                                     paging::Tab::Diagnosis=>{self.diagnosis.show_with_mode(ui,&self.recorder,self.episode_hotkey,self.workspace.mode);return;}
+                                     paging::Tab::Paging=>{self.paging.show(ui,s,r,history,self.seconds,self.grid,self.summary,&mut self.help,&mut self.selected,self.workspace.mode);return;}
                                     paging::Tab::Modules=>{self.modules.show(ui,r);return;}
                                      paging::Tab::Test=>{
                                          let busy=self.graphics_test.active().is_some() || self.stress.active();
@@ -679,7 +798,7 @@ impl Performance {
                                  if advanced==lab::Tab::GraphicsTest {self.graphics_test.show(ui,&r.key,live,self.bench.ongoing().is_some() || self.stress.active());return;}
                                  if advanced==lab::Tab::Profile {profile::show(ui,r);return;}
                                  if advanced==lab::Tab::Sensors {
-                                     if r.kind==Kind::Disk{lab::smart(ui,r,&mut self.help,s);}else{self.lab.sensors(ui,r,history,s.at,self.seconds,self.grid);}
+                                     if r.kind==Kind::Disk{lab::smart(ui,r,&mut self.help,s);}else{self.lab.sensors(ui,r,history,s.at,self.seconds,self.grid,&mut self.workspace,s);}
                                     return
                                 }
                                  let theme = Theme::for_ui(r.kind,ui);
@@ -702,10 +821,50 @@ impl Performance {
                                 let detail_height = if self.summary {
                                     0.0
                                 } else {
-                                     let temperature_rows = if r.kind == Kind::Disk {
-                                         r.diagnostics.disk_temperatures.len() + 2
-                                     } else { 0 };
-                                     78.0 + (r.details.len() + temperature_rows) as f32 * row_height
+                                    let temperature_rows = if r.kind == Kind::Disk {
+                                        r.diagnostics.disk_temperatures.len() + 2
+                                    } else {
+                                        0
+                                    };
+                                    let pinned_count = self
+                                        .workspace
+                                        .pinned_overview
+                                        .get(&r.key)
+                                        .map_or(0, Vec::len);
+                                    let pinned_height = if pinned_count > 0 {
+                                        let cols = if ui.available_width() < 420.0 {
+                                            1
+                                        } else if ui.available_width() < 760.0 {
+                                            2
+                                        } else {
+                                            3
+                                        };
+                                        28.0 + pinned_count.div_ceil(cols) as f32 * 98.0
+                                    } else if self.workspace.mode
+                                        == workspace::ExperienceMode::Expert
+                                        && (!r.diagnostics.sensors.is_empty()
+                                            || r.diagnostics.disk_temperatures.contains_key(&0))
+                                    {
+                                        28.0
+                                    } else {
+                                        0.0
+                                    };
+                                    let basic_collapsed = self.workspace.mode
+                                        == workspace::ExperienceMode::Basic
+                                        && !self.show_all_basic_details.contains(&r.key)
+                                        && r.details.len() > 7;
+                                    let detail_rows = if basic_collapsed {
+                                        let count = r
+                                            .details
+                                            .iter()
+                                            .filter(|(k, _)| primary_detail_label(r.kind, k))
+                                            .count();
+                                        (if count < 4 { 7 } else { count }) + 2
+                                    } else {
+                                        r.details.len()
+                                    };
+                                    78.0 + pinned_height
+                                        + (detail_rows + temperature_rows) as f32 * row_height
                                 };
                                 let budget = (viewport.height() - detail_height - 28.0).max(132.0);
                                  let height = (budget - 21.0).max(108.0);
@@ -773,7 +932,7 @@ impl Performance {
                                               if r.key != "battery-system" {
                                                   ui.weak("Прочерк означает, что драйвер не передал показание. Износ рассчитан по ёмкости при полной зарядке.");
                                               }
-                                              device_properties(ui, r, &mut self.help, s);
+                                              device_properties(ui, r, &mut self.help, s, self.workspace.mode, &mut self.show_all_basic_details);
                                               ui.add_space(8.);
                                           }
                                           // Separate axes for battery metrics with different units.
@@ -932,13 +1091,14 @@ impl Performance {
                                          disk_temperature::show(ui, r, &mut self.help, s);
                                          ui.add_space(8.);
                                      }
+                                      overview_pinned_sensors(ui, r, s, history, self.seconds, self.grid, &mut self.workspace);
                                       if r.kind != Kind::Battery {
-                                          device_properties(ui, r, &mut self.help, s);
+                                          device_properties(ui, r, &mut self.help, s, self.workspace.mode, &mut self.show_all_basic_details);
                                       }
                                      if r.kind==Kind::Disk && r.details.iter().any(|(k,v)|k=="Файл подкачки" && v=="Да"){
                                          let target=s.resources.iter().find(|r|r.kind==Kind::Memory);
                                          if ui.add_enabled(target.is_some()&&r.disk_index.is_some(),egui::Button::new("Разобрать подкачку")).on_disabled_hover_text("Не удалось сопоставить накопитель с данными о памяти.").clicked() && let Some(ram)=target{
-                                             self.paging.disk=r.disk_index;self.selected.clone_from(&ram.key);self.paging.tab=paging::Tab::Paging;
+                                             self.paging.open_disk(r.disk_index);self.selected.clone_from(&ram.key);
                                       }
                                  }
                                  if let Some((id, previous, plot)) = memory_plot {
@@ -1100,7 +1260,235 @@ fn driver_report(r: &Resource) -> String {
         .join("\r\n")
 }
 
-fn device_properties(ui: &mut Ui, r: &Resource, help: &mut help::Help, s: &Snapshot) {
+fn primary_detail_label(kind: Kind, key: &str) -> bool {
+    match kind {
+        Kind::Cpu => matches!(
+            key,
+            "Частота"
+                | "Базовая частота"
+                | "Ядер"
+                | "Логических процессоров"
+                | "Время работы"
+                | "Потребление процессора"
+                | "Температура"
+        ),
+        Kind::Memory => matches!(
+            key,
+            "Скорость"
+                | "Используемые гнёзда"
+                | "Форм-фактор"
+                | "Зарезервировано аппаратно"
+                | "Доступно"
+                | "Выделено"
+        ),
+        Kind::Disk => matches!(
+            key,
+            "Ёмкость"
+                | "Тип"
+                | "Системный диск"
+                | "Среднее время ответа"
+                | "Скорость чтения"
+                | "Скорость записи"
+        ),
+        Kind::Network => matches!(
+            key,
+            "Состояние" | "Имя адаптера" | "Скорость канала" | "Адрес IPv4" | "Тип подключения"
+        ),
+        Kind::Gpu | Kind::Npu => matches!(
+            key,
+            "Температура"
+                | "Hotspot GPU"
+                | "Выделенная память GPU"
+                | "Общая память GPU"
+                | "Версия драйвера Windows"
+                | "Драйвер NVIDIA"
+                | "Драйвер AMD"
+        ),
+        Kind::Battery => matches!(
+            key,
+            "Состояние"
+                | "Предупреждение"
+                | "Износ"
+                | "Циклы зарядки"
+                | "Ёмкость полной зарядки"
+                | "Проектная ёмкость"
+        ),
+    }
+}
+
+fn overview_pinned_sensors(
+    ui: &mut Ui,
+    r: &Resource,
+    s: &Snapshot,
+    history: &Histories,
+    seconds: u32,
+    grid: bool,
+    workspace: &mut PerformanceWorkspace,
+) {
+    let expert = workspace.mode == workspace::ExperienceMode::Expert;
+    let has_candidates =
+        !r.diagnostics.sensors.is_empty() || r.diagnostics.disk_temperatures.contains_key(&0);
+    let pinned_keys = workspace
+        .pinned_overview
+        .get(&r.key)
+        .cloned()
+        .unwrap_or_default();
+    if pinned_keys.is_empty() && !(expert && has_candidates) {
+        return;
+    }
+    ui.horizontal_wrapped(|ui| {
+        if !pinned_keys.is_empty() {
+            ui.strong(tr("Закреплённые датчики"));
+        }
+        if expert && has_candidates {
+            ui.menu_button(tr("+ Закрепить датчик"), |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt(("overview-pin-picker", &r.key))
+                    .max_height(260.0)
+                    .show(ui, |ui| {
+                        for sensor in &r.diagnostics.sensors {
+                            let mut pinned = workspace.has_overview_pin(&r.key, &sensor.series.key);
+                            let label = format!(
+                                "{} · {}",
+                                tm_windows::i18n::translate(&sensor.series.label),
+                                sensor.series.unit.format(sensor.series.value)
+                            );
+                            if ui.checkbox(&mut pinned, label).clicked() {
+                                workspace.toggle_overview_pin(&r.key, &sensor.series.key);
+                            }
+                        }
+                        if r.kind == Kind::Disk && r.diagnostics.disk_temperatures.contains_key(&0)
+                        {
+                            let mut pinned =
+                                workspace.has_overview_pin(&r.key, workspace::DISK_TEMP_KEY);
+                            if ui.checkbox(&mut pinned, tr("Температура диска")).clicked()
+                            {
+                                workspace.toggle_overview_pin(&r.key, workspace::DISK_TEMP_KEY);
+                            }
+                        }
+                    });
+            });
+        }
+    });
+    if !pinned_keys.is_empty() {
+        let palette = tm_fluent::Palette::get(ui.ctx());
+        let theme = Theme::for_ui(r.kind, ui);
+        let cols = if ui.available_width() < 420.0 {
+            1
+        } else if ui.available_width() < 760.0 {
+            2
+        } else {
+            3
+        };
+        let mut unpin = None;
+        for row in pinned_keys.chunks(cols) {
+            ui.columns(cols, |columns| {
+                for (col_ui, key) in columns.iter_mut().zip(row) {
+                    let metric_ref = workspace::MetricRef {
+                        resource_key: r.key.clone(),
+                        metric_key: key.clone(),
+                        fallback_label: key.clone(),
+                    };
+                    let resolved = workspace::resolve_metric(s, &metric_ref);
+                    egui::Frame::new()
+                        .fill(palette.surface)
+                        .stroke(egui::Stroke::new(1.0_f32, palette.border))
+                        .corner_radius(5.0)
+                        .inner_margin(egui::Margin::symmetric(8, 6))
+                        .show(col_ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                if expert {
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        if ui
+                                            .small_button("×")
+                                            .on_hover_text(tr("Открепить датчик"))
+                                            .clicked()
+                                        {
+                                            unpin = Some(key.clone());
+                                        }
+                                        ui.with_layout(
+                                            Layout::left_to_right(Align::Center),
+                                            |ui| {
+                                                let label = resolved.as_ref().map_or_else(
+                                                    || key.clone(),
+                                                    |m| {
+                                                        tm_windows::i18n::translate(&m.series.label)
+                                                            .into_owned()
+                                                    },
+                                                );
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        RichText::new(label).small().weak(),
+                                                    )
+                                                    .truncate(),
+                                                );
+                                            },
+                                        );
+                                    });
+                                } else {
+                                    let label = resolved.as_ref().map_or_else(
+                                        || key.clone(),
+                                        |m| {
+                                            tm_windows::i18n::translate(&m.series.label)
+                                                .into_owned()
+                                        },
+                                    );
+                                    ui.add(
+                                        egui::Label::new(RichText::new(label).small().weak())
+                                            .truncate(),
+                                    );
+                                }
+                            });
+                            if let Some(m) = resolved {
+                                ui.label(
+                                    RichText::new(m.series.unit.format(m.series.value))
+                                        .size(18.0)
+                                        .strong(),
+                                );
+                                chart_for(history, r, &[&m.series], s.at, seconds, theme, grid)
+                                    .plot(ui, 38.0);
+                            } else {
+                                ui.label(RichText::new("—").size(18.0).strong());
+                            }
+                        });
+                }
+            });
+            ui.add_space(4.0);
+        }
+        if let Some(key) = unpin {
+            workspace.toggle_overview_pin(&r.key, &key);
+        }
+        ui.add_space(6.0);
+    }
+}
+
+fn device_properties(
+    ui: &mut Ui,
+    r: &Resource,
+    help: &mut help::Help,
+    s: &Snapshot,
+    mode: workspace::ExperienceMode,
+    expanded: &mut BTreeSet<String>,
+) {
+    let basic_collapsed = mode == workspace::ExperienceMode::Basic && !expanded.contains(&r.key);
+    let filtered_rows: Vec<(String, String)>;
+    let rows: &[(String, String)] = if basic_collapsed && r.details.len() > 7 {
+        let mut curated: Vec<_> = r
+            .details
+            .iter()
+            .filter(|(k, _)| primary_detail_label(r.kind, k))
+            .cloned()
+            .collect();
+        if curated.len() < 4 {
+            curated = r.details.iter().take(7).cloned().collect();
+        }
+        filtered_rows = curated;
+        &filtered_rows
+    } else {
+        &r.details
+    };
+    let hidden_count = r.details.len().saturating_sub(rows.len());
     let mut block = |ui: &mut Ui, start: usize, rows: &[(String, String)]| {
         egui::Grid::new(("device_properties", &r.key, start))
             .num_columns(2)
@@ -1126,15 +1514,33 @@ fn device_properties(ui: &mut Ui, r: &Resource, help: &mut help::Help, s: &Snaps
     };
     if matches!(r.kind, Kind::Memory | Kind::Battery)
         && ui.available_width() >= 740.
-        && r.details.len() > 1
+        && rows.len() > 1
     {
-        let (left, right) = r.details.split_at(r.details.len().div_ceil(2));
+        let (left, right) = rows.split_at(rows.len().div_ceil(2));
         ui.columns(2, |cols| {
             block(&mut cols[0], 0, left);
             block(&mut cols[1], left.len(), right);
         });
     } else {
-        block(ui, 0, &r.details);
+        block(ui, 0, rows);
+    }
+    if mode == workspace::ExperienceMode::Basic && r.details.len() > 7 {
+        let is_open = expanded.contains(&r.key);
+        let label = if is_open {
+            tr("Скрыть подробности").to_owned()
+        } else {
+            fmt_tr("Все характеристики ({0})", &[hidden_count.to_string()])
+        };
+        if ui
+            .add(egui::Button::new(RichText::new(label).small()).frame(false))
+            .clicked()
+        {
+            if is_open {
+                expanded.remove(&r.key);
+            } else {
+                expanded.insert(r.key.clone());
+            }
+        }
     }
 }
 

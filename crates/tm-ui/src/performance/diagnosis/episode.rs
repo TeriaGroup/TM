@@ -56,7 +56,42 @@ pub(super) struct Episode {
     pub mark: Instant,
     pub points: Vec<Arc<Point>>,
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct EpisodeSummary {
+    pub peak_cpu: Option<f64>,
+    pub min_avail_ram: Option<f64>,
+    pub peak_disk_ms: Option<f64>,
+    pub peak_page_io: Option<f64>,
+}
+
 impl Episode {
+    pub(super) fn summary(&self) -> EpisodeSummary {
+        let mut out = EpisodeSummary::default();
+        for p in &self.points {
+            let mut io_sum = 0.0;
+            let mut has_io = false;
+            for (k, _, v) in &p.values {
+                let Some(val) = *v else {
+                    continue;
+                };
+                if k == "ЦП · Использование" {
+                    out.peak_cpu = Some(out.peak_cpu.map_or(val, |prev| prev.max(val)));
+                } else if k == "Доступно ОЗУ" {
+                    out.min_avail_ram = Some(out.min_avail_ram.map_or(val, |prev| prev.min(val)));
+                } else if k.contains("отклик (") || k.ends_with("отклик") {
+                    out.peak_disk_ms = Some(out.peak_disk_ms.map_or(val, |prev| prev.max(val)));
+                } else if k == "Чтение подкачки" || k == "Запись подкачки"
+                {
+                    io_sum += val;
+                    has_io = true;
+                }
+            }
+            if has_io {
+                out.peak_page_io = Some(out.peak_page_io.map_or(io_sum, |prev| prev.max(io_sum)));
+            }
+        }
+        out
+    }
     pub fn seconds(&self, t: Instant) -> f64 {
         if t >= self.mark {
             (t - self.mark).as_secs_f64()

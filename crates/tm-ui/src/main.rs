@@ -94,6 +94,7 @@ impl Desktop {
         management.set_cadence(settings.interval());
         let mut performance = performance::Performance::default();
         performance.apply_preferences(settings.graphs);
+        performance.apply_workspace(settings.performance.clone());
         performance.set_preferred_device_width(settings.performance_device_width);
         let worker = worker::Worker::new(
             ctx.clone(),
@@ -134,6 +135,7 @@ impl Desktop {
     }
     fn synchronize_settings(&mut self, ctx: &egui::Context) {
         self.settings.graphs = self.performance.preferences();
+        self.settings.performance = self.performance.workspace();
         if let Some(page) = self.shell.working_page() {
             self.settings.visited(page);
         }
@@ -372,6 +374,7 @@ impl Drop for Desktop {
     fn drop(&mut self) {
         self.settings.shell = self.shell.preferences();
         self.settings.graphs = self.performance.preferences();
+        self.settings.performance = self.performance.workspace();
         if let Some(page) = self.shell.working_page() {
             self.settings.visited(page);
         }

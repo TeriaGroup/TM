@@ -50,10 +50,23 @@ impl Interval {
     }
 }
 
+#[derive(Default, Clone, Copy)]
+pub(super) struct LiveSummary {
+    pub ram_used: Option<u64>,
+    pub ram_total: Option<u64>,
+    pub commit_used: Option<u64>,
+    pub commit_limit: Option<u64>,
+    pub pagefile_used: Option<u64>,
+    pub pagefile_size: Option<u64>,
+    pub compressed_orig: Option<u64>,
+    pub compressed_ram: Option<u64>,
+}
+
 #[derive(Default, Clone)]
 pub(crate) struct Recorder {
     pub(crate) wake: Option<crate::worker::EpisodeWake>,
     pub(crate) directory: Option<std::path::PathBuf>,
+    pub(super) summary: LiveSummary,
     journal: VecDeque<Arc<Interval>>,
     last_publication: Option<u64>,
     apps: growth::History,
@@ -79,6 +92,17 @@ impl Recorder {
             .and_then(|r| r.series.iter().find(|v| v.key == "used"));
         let physical = used.and_then(|v| Some((v.value?, v.limit.filter(|t| *t > 0.)?)));
         let committed = p.commit.zip(p.limit).filter(|(_, limit)| *limit > 0);
+        let pf_totals = p.totals();
+        self.summary = LiveSummary {
+            ram_used: physical.map(|(u, _)| u.max(0.) as u64),
+            ram_total: physical.map(|(_, t)| t.max(0.) as u64),
+            commit_used: p.commit,
+            commit_limit: p.limit,
+            pagefile_used: pf_totals.map(|(u, _)| u),
+            pagefile_size: pf_totals.map(|(_, s)| s),
+            compressed_orig: p.compression.map(|c| c.original_bytes),
+            compressed_ram: p.compression.map(|c| c.ram_used).or(p.compressed_ram),
+        };
         for (start, low) in self.low_since.iter_mut().zip([
             physical.is_some_and(|(used, total)| used / total >= 0.95),
             committed.is_some_and(|(used, total)| u128::from(used) * 100 >= u128::from(total) * 95),

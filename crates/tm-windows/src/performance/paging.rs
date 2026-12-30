@@ -51,6 +51,17 @@ pub struct PageFile {
     pub peak: u64,
     pub rate: Option<FileRate>,
 }
+/// Per-process kernel working-set page classification from `QueryWorkingSetEx`.
+/// `backed_out` counts committed private pages whose PTE location is
+/// `MemoryLocationPagefile` (which includes both Windows Memory Compression
+/// store pages and pages written to `pagefile.sys`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ProcessPageBreakdown {
+    pub active_ram: u64,
+    pub standby_ram: u64,
+    pub backed_out: u64,
+    pub reserve: u64,
+}
 #[derive(Clone, Debug)]
 pub struct ProcessMemory {
     pub name: String,
@@ -59,7 +70,26 @@ pub struct ProcessMemory {
     pub private_ws: Option<u64>,
     /// Confirmed page-file completions issued by this process in the last interval.
     pub page_io: Option<FileRate>,
+    /// Exact kernel working-set classification for committed private pages.
+    pub breakdown: Option<ProcessPageBreakdown>,
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CompressionStore {
+    pub ram_used: u64,
+    pub original_bytes: u64,
+    pub compressed_bytes: u64,
+    pub unique_original_bytes: u64,
+}
+impl CompressionStore {
+    pub fn saved_ram(&self) -> u64 {
+        self.original_bytes.saturating_sub(self.ram_used)
+    }
+    pub fn ratio(&self) -> Option<f64> {
+        (self.ram_used > 0 && self.original_bytes > 0)
+            .then(|| self.original_bytes as f64 / self.ram_used as f64)
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Paging {
     /// None = query failed; Some([]) = enumeration succeeded and no file is active.
@@ -68,6 +98,10 @@ pub struct Paging {
     pub commit: Option<u64>,
     pub limit: Option<u64>,
     pub peak_commit: Option<u64>,
+    /// Resident RAM occupied by Windows Memory Compression (stays in RAM, not on disk).
+    pub compressed_ram: Option<u64>,
+    /// Detailed system-wide Windows Store Manager compression statistics.
+    pub compression: Option<CompressionStore>,
     pub gpus: Vec<GpuMemory>,
     pub io: IoStatus,
     pub service_io: bool,
@@ -282,15 +316,165 @@ impl Reader {
                     .collect::<Option<Vec<_>>>()
             })
             .flatten();
+        let compression = query_compression_store();
         Paging {
             files,
             page_size: self.page_size,
             commit: info.and_then(|i| pages(i.CommitTotal)),
             limit: info.and_then(|i| pages(i.CommitLimit)),
             peak_commit: info.and_then(|i| pages(i.CommitPeak)),
+            compressed_ram: compression.map(|c| c.ram_used),
+            compression,
             ..Default::default()
         }
     }
+}
+
+const MAX_SANE_BYTES: u64 = 1u64 << 50; // 1 PiB sanity cap
+
+fn sanitize_compression_store(
+    ws: u32,
+    orig: u64,
+    comp: u64,
+    unique: u64,
+) -> Option<CompressionStore> {
+    if orig >= MAX_SANE_BYTES || comp >= MAX_SANE_BYTES || unique >= MAX_SANE_BYTES {
+        return None;
+    }
+    let ws64 = u64::from(ws);
+    // SmRequestV2.working_set_size is a 32-bit byte count, so it wraps when the
+    // compressed store exceeds 4 GiB. Fall back to `compressed_bytes` if wrapped.
+    let ram_used = if ws64 > 0 && (comp < (1u64 << 32) || ws64 >= comp / 2) {
+        ws64
+    } else {
+        comp
+    };
+    Some(CompressionStore {
+        ram_used,
+        original_bytes: orig,
+        compressed_bytes: comp,
+        unique_original_bytes: unique,
+    })
+}
+
+fn query_compression_store() -> Option<CompressionStore> {
+    use std::sync::OnceLock;
+    use windows_sys::{
+        Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress},
+        core::{s, w},
+    };
+
+    #[repr(C)]
+    struct SystemStoreInformation {
+        version: u32,
+        store_information_class: u32,
+        data: *mut c_void,
+        length: u32,
+    }
+    #[repr(C)]
+    struct SmRequestV1 {
+        version_and_spare: u32,
+        compression_pid: u32,
+        working_set_size: u32,
+        total_data_compressed: usize,
+        total_compressed_size: usize,
+        total_unique_data_compressed: usize,
+    }
+    #[repr(C)]
+    struct SmRequestV2 {
+        version_and_spare: u32,
+        compression_pid: u32,
+        working_set_size: u32,
+        total_data_compressed: usize,
+        total_compressed_size: usize,
+        total_unique_data_compressed: usize,
+        partition_handle: *mut c_void,
+    }
+    type NtQuerySystemInformationFn =
+        unsafe extern "system" fn(i32, *mut c_void, u32, *mut u32) -> i32;
+
+    static QUERY: OnceLock<Option<NtQuerySystemInformationFn>> = OnceLock::new();
+    let query = (*QUERY.get_or_init(|| unsafe {
+        let lib = GetModuleHandleW(w!("ntdll.dll"));
+        if lib.is_null() {
+            return None;
+        }
+        let proc_addr = GetProcAddress(lib, s!("NtQuerySystemInformation"))?;
+        Some(std::mem::transmute::<
+            unsafe extern "system" fn() -> isize,
+            NtQuerySystemInformationFn,
+        >(proc_addr))
+    }))?;
+
+    const SYSTEM_STORE_INFORMATION_CLASS: i32 = 109;
+    const MEM_COMPRESSION_INFO_REQUEST: u32 = 22;
+
+    let sanitize = |ws: u32, orig: usize, comp: usize, unique: usize| -> Option<CompressionStore> {
+        sanitize_compression_store(ws, orig as u64, comp as u64, unique as u64)
+    };
+
+    unsafe {
+        let mut v2 = SmRequestV2 {
+            version_and_spare: 4,
+            compression_pid: 0,
+            working_set_size: 0,
+            total_data_compressed: 0,
+            total_compressed_size: 0,
+            total_unique_data_compressed: 0,
+            partition_handle: std::ptr::null_mut(),
+        };
+        let mut ssi2 = SystemStoreInformation {
+            version: 1,
+            store_information_class: MEM_COMPRESSION_INFO_REQUEST,
+            data: std::ptr::from_mut(&mut v2).cast(),
+            length: size_of::<SmRequestV2>() as u32,
+        };
+        let mut ret = 0u32;
+        if query(
+            SYSTEM_STORE_INFORMATION_CLASS,
+            std::ptr::from_mut(&mut ssi2).cast(),
+            size_of::<SystemStoreInformation>() as u32,
+            &mut ret,
+        ) == 0
+        {
+            return sanitize(
+                v2.working_set_size,
+                v2.total_data_compressed,
+                v2.total_compressed_size,
+                v2.total_unique_data_compressed,
+            );
+        }
+
+        let mut v1 = SmRequestV1 {
+            version_and_spare: 3,
+            compression_pid: 0,
+            working_set_size: 0,
+            total_data_compressed: 0,
+            total_compressed_size: 0,
+            total_unique_data_compressed: 0,
+        };
+        let mut ssi1 = SystemStoreInformation {
+            version: 1,
+            store_information_class: MEM_COMPRESSION_INFO_REQUEST,
+            data: std::ptr::from_mut(&mut v1).cast(),
+            length: size_of::<SmRequestV1>() as u32,
+        };
+        if query(
+            SYSTEM_STORE_INFORMATION_CLASS,
+            std::ptr::from_mut(&mut ssi1).cast(),
+            size_of::<SystemStoreInformation>() as u32,
+            &mut ret,
+        ) == 0
+        {
+            return sanitize(
+                v1.working_set_size,
+                v1.total_data_compressed,
+                v1.total_compressed_size,
+                v1.total_unique_data_compressed,
+            );
+        }
+    }
+    None
 }
 fn path_tail<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
     let (a, b) = path.split_at_checked(prefix.len())?;
@@ -420,5 +604,47 @@ mod tests {
         assert_eq!(p.on_disk(1), Some(true));
         assert_eq!(p.on_disk(2), None);
         assert!(p.rates().is_none());
+    }
+
+    #[test]
+    fn compression_store_computes_ratio_and_saved_ram_and_queries_live() {
+        let store = CompressionStore {
+            ram_used: 1024 * 1024 * 1024,
+            original_bytes: 3 * 1024 * 1024 * 1024,
+            compressed_bytes: 1100 * 1024 * 1024,
+            unique_original_bytes: 2800 * 1024 * 1024,
+        };
+        assert_eq!(store.saved_ram(), 2 * 1024 * 1024 * 1024);
+        assert!((store.ratio().unwrap() - 3.0).abs() < 1e-6);
+
+        let empty = CompressionStore::default();
+        assert_eq!(empty.saved_ram(), 0);
+        assert_eq!(empty.ratio(), None);
+
+        // Must execute safely on the host OS without panicking.
+        if let Some(live) = query_compression_store() {
+            assert!(live.original_bytes >= live.compressed_bytes || live.ram_used > 0);
+        }
+
+        // Guard against 32-bit working_set_size wrap-around when compressed store >= 4 GiB.
+        let five_gib = 5u64 * 1024 * 1024 * 1024;
+        let wrapped = sanitize_compression_store(
+            512 * 1024 * 1024,
+            12 * 1024 * 1024 * 1024,
+            five_gib,
+            10 * 1024 * 1024 * 1024,
+        )
+        .unwrap();
+        assert_eq!(wrapped.ram_used, five_gib);
+        // Normal < 4 GiB store prefers reported working_set_size.
+        let normal = sanitize_compression_store(
+            2 * 1024 * 1024 * 1024,
+            6 * 1024 * 1024 * 1024,
+            2_300_000_000,
+            5 * 1024 * 1024 * 1024,
+        )
+        .unwrap();
+        assert_eq!(normal.ram_used, 2 * 1024 * 1024 * 1024);
+        assert!(sanitize_compression_store(0, MAX_SANE_BYTES, 0, 0).is_none());
     }
 }

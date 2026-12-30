@@ -417,17 +417,58 @@ impl Shell {
             }
         }
         if self.paused && self.page != Page::Settings {
-            TopBottomPanel::bottom("collection-paused").show(ctx, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.strong("Автообновление приостановлено");
-                    if ui.small_button("Обновить (F5)").clicked() {
-                        actions.push(Action::Refresh);
-                    }
-                    if ui.small_button("Возобновить").clicked() {
-                        actions.push(Action::ToggleUpdates);
-                    }
+            TopBottomPanel::top("collection-paused")
+                .show_separator_line(false)
+                .frame(Frame::new().inner_margin(Margin::symmetric(8, 4)))
+                .show(ctx, |ui| {
+                    let palette = tm_fluent::Palette::get(ui.ctx());
+                    let warn = if palette.contrast {
+                        palette.ink
+                    } else {
+                        ui.visuals().warn_fg_color
+                    };
+                    let fill = if palette.contrast {
+                        palette.surface
+                    } else {
+                        palette.surface.lerp_to_gamma(warn, 0.08)
+                    };
+                    let resp = Frame::new()
+                        .fill(fill)
+                        .stroke(Stroke::new(1.0_f32, palette.border))
+                        .corner_radius(6.0)
+                        .inner_margin(Margin::symmetric(12, 6))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if tm_fluent::accent_button(ui, tr("Возобновить"), true).clicked()
+                                {
+                                    actions.push(Action::ToggleUpdates);
+                                }
+                                if ui.button(tr("Обновить (F5)")).clicked() {
+                                    actions.push(Action::Refresh);
+                                }
+                                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                    ui.add_space(4.0);
+                                    ui.strong(tr("Автообновление приостановлено"));
+                                    ui.weak("·");
+                                    ui.add(
+                                        Label::new(
+                                            RichText::new(tr(
+                                                "Данные не обновляются автоматически.",
+                                            ))
+                                            .weak(),
+                                        )
+                                        .truncate(),
+                                    );
+                                });
+                            });
+                        });
+                    let bar = Rect::from_min_size(
+                        pos2(resp.response.rect.left(), resp.response.rect.top() + 5.0),
+                        vec2(3.0, (resp.response.rect.height() - 10.0).max(8.0)),
+                    );
+                    ui.painter().rect_filled(bar, 1.5, warn);
                 });
-            });
         }
         if self.help_open {
             self.show_help(ctx);

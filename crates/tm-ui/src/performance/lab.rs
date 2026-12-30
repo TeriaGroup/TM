@@ -1,9 +1,12 @@
-use super::{Histories, History, Theme, chart_for, disk_temperature};
+use super::{
+    Histories, History, Theme, chart_for, disk_temperature,
+    workspace::{ExperienceMode, PerformanceWorkspace, TileStyle},
+};
 use eframe::egui::{self, RichText, Ui};
 use std::{collections::HashMap, time::Instant};
 use tm_windows::i18n::{fmt_tr, tr};
 use tm_windows::performance::{
-    Kind, Resource, Unit,
+    Kind, Resource, Snapshot, Unit,
     diagnostics::{DiskTemperatures, Smart},
 };
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -24,7 +27,11 @@ pub(super) struct Views {
     curves: HashMap<String, String>,
     filters: HashMap<String, (String, Option<Unit>)>,
 }
-fn window_stats(history: &History, at: Instant, seconds: u32) -> Option<(usize, [f64; 3])> {
+pub(super) fn window_stats(
+    history: &History,
+    at: Instant,
+    seconds: u32,
+) -> Option<(usize, [f64; 3])> {
     let window = std::time::Duration::from_secs(u64::from(seconds));
     let mut n = 0;
     let (mut min, mut mean, mut max) = (f64::INFINITY, 0., f64::NEG_INFINITY);
@@ -61,28 +68,33 @@ impl Views {
             _ => Tab::Overview,
         }
     }
-    pub fn tabs(&mut self, ui: &mut Ui, kind: Kind) -> Tab {
+    pub fn tabs(&mut self, ui: &mut Ui, kind: Kind, mode: ExperienceMode) -> Tab {
         let (value, tab) = match kind {
             Kind::Cpu => (&mut self.cpu, "Датчики"),
             Kind::Gpu => (&mut self.gpu, "Датчики"),
             Kind::Disk => (&mut self.disk, "SMART"),
             _ => return Tab::Overview,
         };
+        let expert = mode == ExperienceMode::Expert;
+        if !expert && !matches!(*value, Tab::Overview | Tab::Sensors) {
+            *value = Tab::Overview;
+        }
         ui.horizontal_wrapped(|ui| {
             tm_fluent::tab(ui, value, Tab::Overview, tr("Обзор"));
-            if matches!(kind, Kind::Cpu | Kind::Gpu) {
+            if expert && matches!(kind, Kind::Cpu | Kind::Gpu) {
                 tm_fluent::tab(ui, value, Tab::Profile, tr("Характеристики"));
             }
             tm_fluent::tab(ui, value, Tab::Sensors, tr(tab));
-            if kind == Kind::Gpu {
+            if expert && kind == Kind::Gpu {
                 tm_fluent::tab(ui, value, Tab::GraphicsTest, tr("3D-тест"));
-            } else if kind == Kind::Cpu {
+            } else if expert && kind == Kind::Cpu {
                 tm_fluent::tab(ui, value, Tab::Stress, tr("Стресс-тесты ПК"));
             }
         });
         ui.separator();
         *value
     }
+    #[allow(clippy::too_many_arguments)]
     pub fn sensors(
         &mut self,
         ui: &mut Ui,
@@ -91,6 +103,8 @@ impl Views {
         at: Instant,
         span: u32,
         grid: bool,
+        workspace: &mut PerformanceWorkspace,
+        snapshot: &Snapshot,
     ) {
         let sensors = &r.diagnostics.sensors;
         let mut rows: Vec<_> = sensors.iter().collect();
@@ -193,6 +207,7 @@ impl Views {
             selected.clone_from(&s.series.key);
         }
         let current = rows.iter().copied().find(|m| &m.series.key == selected);
+        let expert = workspace.mode == ExperienceMode::Expert;
         if let Some(m) = current {
             let series = &m.series;
             ui.horizontal_wrapped(|ui| {
@@ -202,6 +217,42 @@ impl Views {
                         .strong(),
                 );
                 ui.label(tm_windows::i18n::translate(&series.label).into_owned());
+                if expert {
+                    let on_dash = workspace.has_dashboard_metric(snapshot, &r.key, &series.key);
+                    let dash_label = if on_dash {
+                        tr("✓ На Сводке")
+                    } else {
+                        tr("На Сводку")
+                    };
+                    if ui
+                        .selectable_label(on_dash, dash_label)
+                        .on_hover_text(tr("Закрепить или убрать датчик на главной Сводке"))
+                        .clicked()
+                    {
+                        workspace.toggle_dashboard_metric(
+                            snapshot,
+                            &r.key,
+                            &series.key,
+                            &series.label,
+                            TileStyle::Chart,
+                        );
+                    }
+                    let on_overview = workspace.has_overview_pin(&r.key, &series.key);
+                    let ov_label = if on_overview {
+                        tr("✓ В Обзоре")
+                    } else {
+                        tr("В Обзор")
+                    };
+                    if ui
+                        .selectable_label(on_overview, ov_label)
+                        .on_hover_text(tr(
+                            "Закрепить или убрать датчик на вкладке Обзор этого устройства",
+                        ))
+                        .clicked()
+                    {
+                        workspace.toggle_overview_pin(&r.key, &series.key);
+                    }
+                }
             });
             chart_for(h, r, &[series], at, span, Theme::for_ui(r.kind, ui), grid).show(ui, 106.);
             if let Some((n, values)) = h
@@ -234,14 +285,21 @@ impl Views {
         }
         ui.add_space(4.);
         let compact = ui.available_width() < 360.;
+        let show_pins = expert && !compact && ui.available_width() >= 520.;
+        let cols = if compact {
+            2
+        } else if show_pins {
+            4
+        } else {
+            3
+        };
         egui::Grid::new(("sensor-channels", &r.key))
             .striped(true)
-            .num_columns(if compact { 2 } else { 3 })
+            .num_columns(cols)
             .max_col_width(
-                ((ui.available_width()
-                    - ui.spacing().item_spacing.x * if compact { 1. } else { 2. })
-                    / if compact { 2. } else { 3. })
-                .max(35.),
+                ((ui.available_width() - ui.spacing().item_spacing.x * (cols - 1) as f32)
+                    / cols as f32)
+                    .max(35.),
             )
             .show(ui, |ui| {
                 for s in rows {
@@ -259,6 +317,51 @@ impl Views {
                     ui.label(m.unit.format(m.value));
                     if !compact {
                         ui.weak(s.source);
+                    }
+                    if show_pins {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            let on_dash = workspace.has_dashboard_metric(snapshot, &r.key, &m.key);
+                            if ui
+                                .selectable_label(
+                                    on_dash,
+                                    RichText::new(if on_dash {
+                                        tr("✓ Сводка")
+                                    } else {
+                                        tr("Сводка")
+                                    })
+                                    .small(),
+                                )
+                                .on_hover_text(tr("Закрепить или убрать датчик на главной Сводке"))
+                                .clicked()
+                            {
+                                workspace.toggle_dashboard_metric(
+                                    snapshot,
+                                    &r.key,
+                                    &m.key,
+                                    &m.label,
+                                    TileStyle::Compact,
+                                );
+                            }
+                            let on_ov = workspace.has_overview_pin(&r.key, &m.key);
+                            if ui
+                                .selectable_label(
+                                    on_ov,
+                                    RichText::new(if on_ov {
+                                        tr("✓ Обзор")
+                                    } else {
+                                        tr("Обзор")
+                                    })
+                                    .small(),
+                                )
+                                .on_hover_text(tr(
+                                    "Закрепить или убрать датчик на вкладке Обзор этого устройства",
+                                ))
+                                .clicked()
+                            {
+                                workspace.toggle_overview_pin(&r.key, &m.key);
+                            }
+                        });
                     }
                     ui.end_row();
                 }

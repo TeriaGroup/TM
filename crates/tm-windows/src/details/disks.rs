@@ -14,7 +14,9 @@ use ferrisetw::{
             THREAD_PROVIDER,
         },
     },
-    trace::{KernelTrace, TraceError, TraceTrait, stop_trace_by_name},
+    trace::{
+        KernelTrace, LoggingMode, TraceError, TraceProperties, TraceTrait, stop_trace_by_name,
+    },
 };
 use std::{
     collections::HashMap,
@@ -184,6 +186,9 @@ fn owner(tid: u32, earliest: u64) -> Option<u32> {
     (pid != 0).then_some(pid)
 }
 
+const RUNDOWN_RETRY_COOLDOWN: Duration = Duration::from_secs(5);
+const RUNDOWN_IDLE_RECHECK: Duration = Duration::from_secs(15);
+
 pub(super) struct DiskSampler {
     trace_name: Vec<u16>,
     last_loss: Option<(u32, u32)>,
@@ -320,8 +325,17 @@ impl DiskSampler {
         static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let id = SEQUENCE.fetch_add(1, Ordering::Relaxed);
         let name = format!("TaskManager-Disk-{}-{stamp}-{id}", std::process::id());
+        let props = TraceProperties {
+            buffer_size: 256, // 256 KiB per buffer (2 MiB idle, up to 64 MiB burst for KernelRundown)
+            min_buffer: 8,
+            max_buffer: 256,
+            flush_timer: Duration::from_secs(1),
+            log_file_mode: LoggingMode::EVENT_TRACE_REAL_TIME_MODE
+                | LoggingMode::EVENT_TRACE_NO_PER_PROCESSOR_BUFFERING,
+        };
         let trace = KernelTrace::new()
             .named(name.clone())
+            .set_trace_properties(props)
             .enable(disk)
             .enable(files);
         let trace = if page_only {
@@ -411,11 +425,18 @@ impl DiskSampler {
             }
         }
         self.refresh_names |= p.io == crate::performance::paging::IoStatus::Incomplete;
+        let idle_recheck = matches!(
+            p.io,
+            crate::performance::paging::IoStatus::Waiting
+                | crate::performance::paging::IoStatus::Partial
+        ) && self
+            .last_rundown
+            .is_some_and(|last| now.duration_since(last) >= RUNDOWN_IDLE_RECHECK);
         if let Some((handle, _)) = stats
-            && self.refresh_names
+            && (self.refresh_names || idle_recheck)
             && self
                 .last_rundown
-                .is_none_or(|last| now.duration_since(last) >= Duration::from_secs(30))
+                .is_none_or(|last| now.duration_since(last) >= RUNDOWN_RETRY_COOLDOWN)
             && p.files.as_ref().is_some_and(|f| !f.is_empty())
         {
             page_io::request_names(handle);

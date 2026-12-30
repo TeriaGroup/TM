@@ -857,9 +857,16 @@ fn disappearing_sensor_does_not_tell_the_user_to_choose_another_from_an_empty_li
         source: "Test",
     });
     let h = Histories::default();
-    ui_frame(&ctx, 680., |ui| view.sensors(ui, &r, &h, at, 30, true));
+    let mut ws = PerformanceWorkspace::default();
+    let snap = sample(at, vec![r.clone()]);
+    ui_frame(&ctx, 680., |ui| {
+        view.sensors(ui, &r, &h, at, 30, true, &mut ws, &snap)
+    });
     r.diagnostics.sensors.clear();
-    let out = ui_frame(&ctx, 680., |ui| view.sensors(ui, &r, &h, at, 30, true));
+    let snap = sample(at, vec![r.clone()]);
+    let out = ui_frame(&ctx, 680., |ui| {
+        view.sensors(ui, &r, &h, at, 30, true, &mut ws, &snap)
+    });
     assert!(
         !labels(&out)
             .iter()

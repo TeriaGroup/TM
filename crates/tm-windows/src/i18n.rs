@@ -1831,6 +1831,503 @@ fn english(ru: &str) -> Option<&'static str> {
         "Несовпадение данных VRAM: байт {0}, проход {1}." => {
             "VRAM data mismatch: byte {0}, pass {1}."
         }
+        "Сводка" => "Dashboard",
+        "Общая панель датчиков" => "Overview dashboard",
+        "Новичок" => "Basic",
+        "Эксперт" => "Expert",
+        "Упрощённый вид: ключевые показатели, готовые пресеты и только основные вкладки." => {
+            "Simplified view: key metrics, ready-made presets, and essential tabs only."
+        }
+        "Полный доступ: конструктор дашборда, закрепление датчиков, запись CSV, все вкладки и тесты." => {
+            "Full access: dashboard builder, sensor pinning, CSV logging, all tabs, and tests."
+        }
+        "Базовый" => "Basic",
+        "Игры / Нагрузка" => "Gaming / Load",
+        "Датчики / Эксперт" => "Sensors / Expert",
+        "Свой набор" => "Custom",
+        "Настроить" => "Customize",
+        "Добавить, убрать или переставить датчики на Сводке." => {
+            "Add, remove, or reorder sensors on the Dashboard."
+        }
+        "Запись CSV" => "Record CSV",
+        "Остановить запись" => "Stop recording",
+        "Писать выбранные датчики Сводки в CSV-файл с расчётом мин/сред/макс за сессию." => {
+            "Log Dashboard sensors to a CSV file with session min/avg/max statistics."
+        }
+        "Открыть папку" => "Open folder",
+        "Показаны основные показатели. Переключитесь в «Эксперт», чтобы собирать свой набор датчиков и записывать CSV." => {
+            "Showing key metrics. Switch to Expert mode to build a custom sensor layout and record CSV logs."
+        }
+        "На Сводке пока нет датчиков" => "No sensors on the Dashboard yet",
+        "Откройте «Настроить» или выберите готовый пресет сверху." => {
+            "Click Customize or pick a preset above."
+        }
+        "Выберите один из готовых пресетов сверху." => {
+            "Pick one of the presets above."
+        }
+        "Конструктор Сводки" => "Dashboard builder",
+        "Добавляйте графики или компактные плитки с любых устройств." => {
+            "Add charts or compact tiles from any device."
+        }
+        "Сбросить к пресету" => "Reset to preset",
+        "Название датчика или устройства" => "Sensor or device name",
+        "Все устройства" => "All devices",
+        "Убрать" => "Remove",
+        "+ График" => "+ Chart",
+        "+ Плитка" => "+ Tile",
+        "Плитка" => "Tile",
+        "График" => "Chart",
+        "Убрать со Сводки" => "Remove from Dashboard",
+        "Переключить вид: график или компактная плитка" => {
+            "Toggle style: chart or compact tile"
+        }
+        "Сдвинуть позже" => "Move later",
+        "Сдвинуть раньше" => "Move earlier",
+        "Перейти к устройству" => "Open device",
+        "Нет свежего замера" => "No recent reading",
+        "Скрывать неактивные устройства" => "Hide inactive devices",
+        "Сворачивать отключённые сетевые адаптеры, пустые vSwitch и USB-слоты без диска." => {
+            "Collapse disconnected network adapters, idle vSwitches, and empty USB card-reader slots."
+        }
+        "Закрепить сверху" => "Pin to top",
+        "Открепить" => "Unpin",
+        "Скрыть из списка" => "Hide from list",
+        "Вернуть в список" => "Show in list",
+        "✓ На Сводке" => "✓ On Dashboard",
+        "На Сводку" => "Pin to Dashboard",
+        "Закрепить или убрать датчик на главной Сводке" => {
+            "Pin or remove this sensor on the main Dashboard"
+        }
+        "✓ В Обзоре" => "✓ On Overview",
+        "В Обзор" => "Pin to Overview",
+        "Закрепить или убрать датчик на вкладке Обзор этого устройства" => {
+            "Pin or remove this sensor on this device's Overview tab"
+        }
+        "✓ Сводка" => "✓ Dash",
+        "✓ Обзор" => "✓ Pin",
+        "Закреплённые датчики" => "Pinned sensors",
+        "+ Закрепить датчик" => "+ Pin sensor",
+        "Открепить датчик" => "Unpin sensor",
+        "Температура диска" => "Disk temperature",
+        "Скрыть подробности" => "Hide details",
+        "ОЗУ" => "RAM",
+        "{0} секунд" => "{0} seconds",
+        "● Запись · {0} · {1}" => "● Recording · {0} · {1}",
+        "Журнал сохранён: {0} ({1} записей за {2})" => {
+            "Log saved: {0} ({1} samples in {2})"
+        }
+        "Сессия: мин. {0} · сред. {1} · макс. {2}" => {
+            "Session: min {0} · avg {1} · max {2}"
+        }
+        "мин. {0} · сред. {1} · макс. {2}" => "min {0} · avg {1} · max {2}",
+        "Показать ещё ({0})" => "Show more ({0})",
+        "Скрыть неактивные ({0})" => "Hide inactive ({0})",
+        "▸ Показать ещё ({0})" => "▸ Show more ({0})",
+        "▾ Скрыть неактивные ({0})" => "▾ Hide inactive ({0})",
+        "Данные не обновляются автоматически." => {
+            "Readings are not updating automatically."
+        }
+        "Показатели и датчики" => "Metrics and sensors",
+        "1 замер" => "1 sample",
+        "Ожидание замеров" => "Waiting for samples",
+        "мин. {0} · макс. {1}" => "min {0} · max {1}",
+        "Диски" => "Disks",
+        "Обзор и приложения" => "Overview & apps",
+        "Приложения ({0})" => "Apps ({0})",
+        "Файлы и лимиты" => "Files & limits",
+        "? Как это работает" => "? How it works",
+        "Показать или скрыть наглядную схему работы файла подкачки" => {
+            "Show or hide a visual guide to how the page file works"
+        }
+        "Норма · Памяти достаточно" => "Healthy · Enough memory",
+        "Активный обмен с диском" => "Active disk swapping",
+        "Высокая нагрузка · Мало запаса памяти" => {
+            "High load · Low memory headroom"
+        }
+        "Файл подкачки отключён" => "Page file disabled",
+        "Система работает только на ОЗУ. При нехватке памяти приложения могут завершаться с ошибкой." => {
+            "The system is running on RAM only. Apps may crash if memory runs out."
+        }
+        "Память почти исчерпана. Закройте ненужные тяжёлые приложения или проверьте список ниже." => {
+            "Memory is nearly exhausted. Close unused heavy apps or check the list below."
+        }
+        "Сейчас идёт заметный обмен с файлом подкачки — проверьте вкладку «Приложения» ниже." => {
+            "Noticeable page-file swapping is happening now — check the Apps tab below."
+        }
+        "Часть данных активно хранится в файле подкачки. При открытии свёрнутых программ возможны краткие паузы." => {
+            "Some data is actively kept in the page file. Switching to minimized apps may pause briefly."
+        }
+        "Свободной оперативной памяти сейчас {0}. Файл подкачки работает как спокойный резерв и не тормозит систему." => {
+            "Available RAM is {0}. The page file is sitting as a quiet reserve and is not slowing the system down."
+        }
+        "Памяти достаточно. Файл подкачки используется как резерв для редко нужных данных." => {
+            "Memory is sufficient. The page file is reserved for rarely used data."
+        }
+        "Как работает файл подкачки — простыми словами" => {
+            "How the page file works — in plain words"
+        }
+        "1. Оперативная память (ОЗУ)" => "1. RAM (fast memory)",
+        "Быстрая память для открытых программ" => {
+            "Fast workspace for open apps"
+        }
+        "2. Файл подкачки (SSD/HDD)" => "2. Page file (SSD/HDD)",
+        "Запасное место для редких данных" => {
+            "Overflow space for idle data"
+        }
+        "3. Возврат при обращении" => "3. Read back on demand",
+        "Windows считывает данные обратно в ОЗУ" => {
+            "Windows loads pages back into RAM"
+        }
+        "Обмен с диском сейчас (ETW):" => "Live disk paging (ETW):",
+        "подтверждённое чтение или запись в pagefile.sys в реальном времени." => {
+            "confirmed real-time reads and writes to pagefile.sys."
+        }
+        "Вне ОЗУ (потенц. в подкачке):" => "Outside RAM (possibly paged):",
+        "выделенная приложению память минус текущий рабочий набор в ОЗУ — часть может лежать в файле подкачки." => {
+            "committed memory minus current resident RAM — part of it may sit in the page file."
+        }
+        "Занято в подкачке" => "Page file used",
+        "Обмен с диском сейчас" => "Live paging I/O",
+        "Выделено системой" => "System commit",
+        "Приложения вне ОЗУ" => "Apps outside RAM",
+        "Открыть →" => "Open →",
+        "{0} · Свободно {1}" => "{0} · Free {1}",
+        "{0} · Запас {1}" => "{0} · Headroom {1}",
+        "↑ Запись {0} · ETW" => "↑ Write {0} · ETW",
+        "↑ {0} · общий обмен" => "↑ {0} · system paging",
+        "Обмен: {0} · вне ОЗУ: {1}" => "Active: {0} · outside RAM: {1}",
+        "Вне ОЗУ: {0} прилож." => "Outside RAM: {0} apps",
+        "Резко растущий график указывает на нехватку оперативной памяти." => {
+            "A sharply rising curve indicates RAM pressure."
+        }
+        "Обмен страниц с диском" => "Page I/O with disk",
+        "Весь обмен" => "All paging",
+        "Только pagefile.sys" => "pagefile.sys only",
+        "Технические подробности" => "Technical details",
+        "из {0} ({1}) · Пик: {2}" => "of {0} ({1}) · Peak: {2}",
+        "из {0} ({1})" => "of {0} ({1})",
+        "Все приложения ({0}) →" => "All apps ({0}) →",
+        "Какие приложения сейчас вне ОЗУ или в подкачке" => {
+            "Apps currently outside RAM or paging"
+        }
+        "Сгруппировано по программам: сначала те, кто обменивается с диском сейчас, затем по объёму вне ОЗУ." => {
+            "Grouped by app: active disk I/O first, then largest memory outside RAM."
+        }
+        "Приложения и процессы" => "Apps and processes",
+        "В файлах занято {0} из {1}" => "Used in files: {0} of {1}",
+        "«Вне ОЗУ» показывает разницу между выделенной памятью и текущим рабочим набором: часть может быть в pagefile.sys, часть — ещё не востребована программой. Точный обмен с диском фиксируется через ETW." => {
+            "\"Outside RAM\" is committed memory minus current working set: part may sit in pagefile.sys and part may be untouched. Exact disk paging is captured via ETW."
+        }
+        "↓ Чтение: {0}   ↑ Запись: {1}" => "↓ Read: {0}   ↑ Write: {1}",
+        "· Без подтверждённого инициатора (вкл. System): ↓ {0}, ↑ {1}" => {
+            "· Unattributed issuer (incl. System): ↓ {0}, ↑ {1}"
+        }
+        "По приложениям" => "By app",
+        "По PID" => "By PID",
+        "Сорт.: активность" => "Sort: activity",
+        "Сорт.: вне ОЗУ" => "Sort: outside RAM",
+        "Сорт.: выделено" => "Sort: commit",
+        "Сорт.: в ОЗУ" => "Sort: in RAM",
+        "По активности" => "By activity",
+        "По объёму вне ОЗУ" => "By outside RAM",
+        "По выделенной памяти" => "By committed memory",
+        "По памяти в ОЗУ" => "By resident RAM",
+        "Обмен с диском" => "Disk paging",
+        "Частично вне ОЗУ" => "Partially outside RAM",
+        "Крупные (≥ 256 МиБ)" => "Large (≥ 256 MiB)",
+        "Можно ли увидеть, какие именно данные лежат в файле подкачки?" => {
+            "Can I see the exact data stored in the page file?"
+        }
+        "В файле находятся обезличенные страницы памяти приложений и ядра. Windows не предоставляет открытого списка объектов внутри страниц и не связывает каждый занятый байт на диске с конкретным PID." => {
+            "The file stores anonymous app and kernel memory pages. Windows exposes no public list of objects inside those pages and does not attribute every occupied disk byte to a PID."
+        }
+        "Поэтому TM показывает два честных показателя отдельно: подтверждённые обращения к pagefile.sys (ETW, сейчас и за последние 60 с) и разницу «Выделено − В ОЗУ» (объём вне оперативной памяти)." => {
+            "So TM shows two honest signals separately: confirmed pagefile.sys I/O (ETW, live and last 60s) and Committed minus Resident RAM (outside RAM)."
+        }
+        "Показано приложений: {0} из {1}. Нажмите на группу, чтобы раскрыть её процессы (PID)." => {
+            "Showing {0} of {1} apps. Click a group to expand its processes (PID)."
+        }
+        "Нет приложений, подходящих под выбранный фильтр." => {
+            "No apps match the selected filter."
+        }
+        "Показано процессов: {0} из {1}." => "Showing {0} of {1} processes.",
+        "Статус" => "Status",
+        "В ОЗУ / Вне ОЗУ" => "In RAM / Outside",
+        "Вне ОЗУ" => "Outside RAM",
+        "В ОЗУ" => "In RAM",
+        "В ОЗУ (рабочий набор)" => "In RAM (working set)",
+        "Вне ОЗУ (потенц. в подкачке)" => "Outside RAM (possibly paged)",
+        "⇅ Обмен с диском" => "⇅ Swapping",
+        "↑ Выгружается" => "↑ Paging out",
+        "↓ Читает с диска" => "↓ Paging in",
+        "Недавно выгружался ({0} с)" => "Recently paged out ({0}s)",
+        "Недавно читал ({0} с)" => "Recently paged in ({0}s)",
+        "⇅ Обмен" => "⇅ Swap",
+        "↓ Чтение" => "↓ Read",
+        "Недавно ↑" => "Recent ↑",
+        "Недавно ↓" => "Recent ↓",
+        "Где на самом деле лежит память программ" => {
+            "Where app memory actually lives"
+        }
+        "1. ОЗУ (активно)" => "1. RAM (active)",
+        "Рабочий набор открытых программ" => "Working set of open apps",
+        "2. Сжато в ОЗУ" => "2. Compressed RAM",
+        "Memory Compression · остаётся в ОЗУ" => "Memory Compression · stays in RAM",
+        "3. Файл подкачки" => "3. Page file",
+        "На диск (pagefile.sys) идёт только остаток" => {
+            "Only overflow goes to pagefile.sys"
+        }
+        "4. Пустой резерв" => "4. Reserved commit",
+        "Обещанный Commit без записи на диск" => {
+            "Promised commit not written to disk"
+        }
+        "Поэтому разница «Выделено − В ОЗУ» у браузеров бывает в несколько гигабайт, даже когда сам файл pagefile.sys занимает всего ~100 МБ." => {
+            "That is why Committed minus RAM for browsers can be several GiB even when pagefile.sys itself uses only ~100 MiB."
+        }
+        "На диске (pagefile.sys)" => "On disk (pagefile.sys)",
+        "Сжато в ОЗУ" => "Compressed in RAM",
+        "Memory Compression · не на диске" => "Memory Compression · stays in RAM",
+        "Обмен pagefile сейчас" => "Live pagefile I/O",
+        "Ожидание ETW" => "Waiting for ETW",
+        "Общий ввод (EXE/DLL): {0}" => "General read (EXE/DLL): {0}",
+        "Лимит памяти (Commit)" => "Memory limit (Commit)",
+        "Приложения: ОЗУ, выделенный резерв и подкачка" => {
+            "Apps: RAM, commit reserve, and paging"
+        }
+        "На диске в pagefile.sys занято {0}, сжато в ОЗУ — {1}. Ниже — память в ОЗУ и выделенный резерв (Commit), а не объём на диске." => {
+            "pagefile.sys uses {0} on disk; {1} is compressed in RAM. Below is resident RAM and committed reserve, not disk bytes."
+        }
+        "На диске в pagefile.sys занято {0}. Ниже — память в ОЗУ и выделенный резерв (Commit), а не объём на диске." => {
+            "pagefile.sys uses {0} on disk. Below is resident RAM and committed reserve, not disk bytes."
+        }
+        "Ниже — память в ОЗУ и выделенный резерв (Commit), а не объём на диске." => {
+            "Below is resident RAM and committed reserve, not disk bytes."
+        }
+        "pagefile.sys: {0} из {1}" => "pagefile.sys: {0} of {1}",
+        "Сжато в ОЗУ: {0}" => "Compressed RAM: {0}",
+        "Разница «Выделено − В ОЗУ» объединяет пустой резерв (Commit), сжатые страницы в ОЗУ и возможную выгрузку в pagefile.sys — она НЕ равна объёму на диске. Точный обмен с диском фиксируется через ETW." => {
+            "Committed minus RAM combines reserved commit, compressed RAM, and possible pagefile.sys pages — it does NOT equal disk bytes. Exact disk paging comes from ETW."
+        }
+        "Сорт.: резерв/сжато" => "Sort: reserve/compressed",
+        "По активности подкачки" => "By paging activity",
+        "По разнице (резерв/сжато)" => "By reserve/compressed diff",
+        "Обмен pagefile (ETW)" => "pagefile I/O (ETW)",
+        "Большой резерв" => "Large reserve",
+        "Почему разница «Выделено − В ОЗУ» больше, чем файл подкачки?" => {
+            "Why is Committed minus RAM larger than the page file?"
+        }
+        "Когда программа запрашивает память (Commit), Windows сначала просто обещает её — без записи на диск. Часть неактивных данных также сжимается прямо в оперативной памяти (Memory Compression) и тоже не попадает в pagefile.sys." => {
+            "When an app commits memory, Windows first promises it without writing to disk. Inactive pages are also compressed in RAM (Memory Compression) without touching pagefile.sys."
+        }
+        "У Windows нет открытого счётчика, который распределял бы каждый занятый байт pagefile.sys по PID. Поэтому TM отдельно показывает реальный объём файла на диске, объём сжатой ОЗУ и подтверждённые обращения к pagefile.sys (ETW)." => {
+            "Windows has no public counter attributing every pagefile.sys byte to a PID. So TM shows actual disk bytes, compressed RAM, and confirmed ETW pagefile.sys I/O separately."
+        }
+        "Разница" => "Diff",
+        "Процессов (PID): {0}" => "Processes (PID): {0}",
+        "В ОЗУ (рабочий набор): {0}" => "In RAM (working set): {0}",
+        "Выделено (Commit): {0}" => "Committed: {0}",
+        "Разница (резерв + сжатая ОЗУ + подкачка): {0}" => {
+            "Diff (reserve + compressed RAM + paged): {0}"
+        }
+        "Обмен с pagefile.sys (ETW): {0}" => "pagefile.sys I/O (ETW): {0}",
+        "На диске в pagefile.sys у всех программ вместе занято не более {0}." => {
+            "Across all apps combined, pagefile.sys uses at most {0} on disk."
+        }
+        "Доля в ОЗУ" => "RAM share",
+        "В ОЗУ / Выделено" => "In RAM / Committed",
+        "Обмен pagefile" => "pagefile I/O",
+        "В ОЗУ (активно)" => "In RAM (active)",
+        "Не в рабочем наборе (резерв, сжатая ОЗУ или подкачка)" => {
+            "Outside working set (reserve, compressed RAM, or paged)"
+        }
+        "↑ Выгружается в подкачку" => "↑ Paging out to disk",
+        "↓ Читает из подкачки" => "↓ Reading from pagefile",
+        "↓ Читает" => "↓ Reading",
+        "Резерв / сжато" => "Reserve / compressed",
+        "Сжато в ОЗУ (Memory Compression): {0}" => {
+            "Compressed RAM (Memory Compression): {0}"
+        }
+        "Сжато в ОЗУ (Memory Compression): исходных {0} → в ОЗУ {1} (сжатие {2}, экономия {3})" => {
+            "Compressed RAM (Memory Compression): {0} original → {1} in RAM ({2} ratio, saved {3})"
+        }
+        "Сжатие {0}× · экономия {1}" => "Ratio {0}× · saved {1}",
+        "Всего выгружено из раб. наборов: {0}" => {
+            "Total moved out of working sets: {0}"
+        }
+        "Точное разделение: сжато в ОЗУ vs файл подкачки на диске" => {
+            "Exact split: compressed RAM vs page file on disk"
+        }
+        "Сжато в ОЗУ (Memory Compression)" => "Compressed in RAM (Memory Compression)",
+        "{0} исходных ({1}) → {2} в ОЗУ · экономия {3}" => {
+            "{0} original ({1}) → {2} in RAM · saved {3}"
+        }
+        "{0} в ОЗУ (остаётся в памяти)" => "{0} in RAM (stays in memory)",
+        "В файле подкачки (pagefile.sys)" => "In page file (pagefile.sys)",
+        "{0} на диске ({1} от выгруженного)" => {
+            "{0} on disk ({1} of offloaded)"
+        }
+        "Остальной Commit (пустой резерв)" => {
+            "Remaining Commit (unused reserve)"
+        }
+        "~{0} · обещано программам, 0 Б на диске" => {
+            "~{0} · promised to apps, 0 B on disk"
+        }
+        "Windows ведёт учёт сжатия и подкачки только для всей системы (не по отдельным PID). Для каждого приложения ниже показаны точная ОЗУ, выделенный Commit и подтверждённый обмен с pagefile.sys (ETW)." => {
+            "Windows tracks compression and page-file bytes system-wide (not per PID). Each app below shows exact RAM, Commit, and confirmed ETW pagefile.sys I/O."
+        }
+        "На диске в pagefile.sys: {0} · Сжато в ОЗУ: {1} (в {2} ОЗУ). Ниже — память в ОЗУ и выделенный резерв (Commit) каждого приложения." => {
+            "On disk in pagefile.sys: {0} · Compressed RAM: {1} (in {2} RAM). Below is resident RAM and committed reserve per app."
+        }
+        "Сжато в ОЗУ: {0} → {1}" => "Compressed RAM: {0} → {1}",
+        "По всей системе: в pagefile.sys {0}; сжато в ОЗУ {1} → {2}." => {
+            "System-wide: pagefile.sys {0}; compressed RAM {1} → {2}."
+        }
+        "ETW · {0} оп/с · pagefile.sys" => "ETW · {0} ops/s · pagefile.sys",
+        "Источник: Windows Store Manager (NtQuerySystemInformation 109/22). Показывает объём сжатых страниц, который остаётся в ОЗУ и не записывается на диск." => {
+            "Source: Windows Store Manager (NtQuerySystemInformation 109/22). Shows compressed page volume staying in RAM without writing to disk."
+        }
+        "Источник: EnumPageFilesW (точный занятый объём на диске). Скорость чтения и записи измеряется отдельно через ETW." => {
+            "Source: EnumPageFilesW (exact used bytes on disk). Read and write rates are measured separately via ETW."
+        }
+        "Оценка (~): максимум из системного расчёта (Commit − ОЗУ − экономия сжатия − pagefile.sys) и суммы по процессам без Memory Compression ((Выделено − Частная ОЗУ) − сжатые исходные − pagefile.sys). Это обещанные, но не занятые страницы." => {
+            "Estimate (~): max of system-wide (Commit − RAM − compression savings − pagefile.sys) and per-process sum excluding Memory Compression ((Committed − Private WS) − compressed original − pagefile.sys). Promised, untouched pages."
+        }
+        "В подкачке" => "In page file",
+        "Пустой резерв" => "Unused reserve",
+        "Сжато" => "Compressed",
+        "Подкачка" => "Page file",
+        "В ОЗУ (ожидание/измен.): {0}" => "In RAM (standby/modified): {0}",
+        "В файле подкачки: {0}" => "In page file: {0}",
+        "Всего выгружено (сжато + pagefile.sys): {0}" => {
+            "Total paged out (compressed + pagefile.sys): {0}"
+        }
+        "Пустой резерв (Commit): {0}" => "Unused reserve (Commit): {0}",
+        "Карта страниц недоступна для защищённого процесса." => {
+            "Page map is unavailable for this protected process."
+        }
+        "По каждому доступному процессу TM читает карту страниц (QueryWorkingSetEx): отделяет ОЗУ, выгруженные страницы (сжатые и pagefile.sys) и пустой резерв. Когда заполнены и сжатие, и pagefile.sys, их соотношение внутри выгруженного помечается знаком ~." => {
+            "For each accessible process, TM reads the page map (QueryWorkingSetEx) to separate RAM, paged-out pages (compressed and pagefile.sys), and unused reserve. When both compression and pagefile.sys are non-zero, the split within paged-out bytes is marked with ~."
+        }
+        "Показать или скрыть краткую подсказку по диагностике" => {
+            "Show or hide a quick guide to memory diagnostics"
+        }
+        "Дефицит памяти · Возможны тормоза" => {
+            "Memory shortage · Slowdowns possible"
+        }
+        "{0} Закройте тяжёлые вкладки или программы из списка «Куда ушла память?» ниже." => {
+            "{0} Close heavy tabs or apps from \"Where did memory go?\" below."
+        }
+        "Повышенная нагрузка на память" => "Elevated memory pressure",
+        "Свободного запаса осталось немного. Понаблюдайте за списком растущих приложений ниже." => {
+            "Available headroom is getting low. Watch the growing apps list below."
+        }
+        "Заметная активность подкачки за последнюю минуту" => {
+            "Notable page-file activity in the last minute"
+        }
+        "Пик обмена с pagefile.sys достиг {0} ({1} всплесков). Нажмите «Наибольший обмен» в журнале ниже." => {
+            "Peak pagefile.sys I/O reached {0} ({1} bursts). Click \"Largest transfer\" in the journal below."
+        }
+        "Одно приложение быстро набирает память" => {
+            "One app is rapidly growing in memory"
+        }
+        "Лидер роста — {0} ({1}). Проверьте, закрываются ли лишние вкладки или не утекает ли память." => {
+            "Top grower — {0} ({1}). Check for extra tabs or a possible memory leak."
+        }
+        "Свободной ОЗУ сейчас {0}, обращений к подкачке за последнюю минуту {1}. Система работает спокойно." => {
+            "Free RAM is {0} right now, page-file bursts in the last minute: {1}. System is running smoothly."
+        }
+        "не было" => "none",
+        "почти не было ({0})" => "minimal ({0})",
+        "Сборщик анализирует память в фоне. Предупреждение появляется после 10 секунд непрерывного дефицита." => {
+            "The collector monitors memory in the background. Alerts appear after 10 seconds of continuous shortage."
+        }
+        "Память в норме · Утечек и тормозов не видно" => {
+            "Memory healthy · No leaks or stalls detected"
+        }
+        "Как пользоваться диагностикой (простыми словами)" => {
+            "How to use diagnostics (in plain terms)"
+        }
+        "1. Контроль нехватки" => "1. Shortage alerts",
+        "Если ОЗУ или лимит Commit заполнены ≥ 95 % дольше 10 с, сверху появится предупреждение." => {
+            "If RAM or Commit stays ≥ 95% full for over 10 s, a warning appears at the top."
+        }
+        "2. Поиск утечек памяти" => "2. Memory leak finder",
+        "Сравнивает память программ за 1 мин, 5 мин или весь сбор и выделяет те, кто быстро растёт." => {
+            "Compares app memory over 1 min, 5 min, or full capture and highlights fast growers."
+        }
+        "3. Чёрный ящик (Ctrl+Alt+F9)" => "3. Black box (Ctrl+Alt+F9)",
+        "Сохраняет график ЦП, ОЗУ, дисков, GPU и подкачки за 15 с до и 15 с после тормоза." => {
+            "Captures CPU, RAM, disks, GPU, and paging for 15 s before and 15 s after a stall."
+        }
+        "Свободно ОЗУ" => "Free RAM",
+        " · сжато {0}" => " · compressed {0}",
+        "Запас лимита (Commit)" => "Commit headroom",
+        "Выделено {0} · подкачка {1}" => "Committed {0} · pagefile {1}",
+        "Пик подкачки (60 с)" => "Paging peak (60 s)",
+        "Тишина" => "Quiet",
+        "Тишина · 0 Б/с" => "Quiet · 0 B/s",
+        "Диск не тормозит из-за подкачки" => "Disk is idle for paging",
+        "Всплесков за минуту: {0}" => "Bursts per minute: {0}",
+        "Главный рост памяти" => "Top memory growth",
+        "Стабильно" => "Stable",
+        "За {0} роста нет" => "No growth in {0}",
+        "Накапливаем данные…" => "Collecting data…",
+        "1 мин" => "1 min",
+        "5 мин" => "5 min",
+        "Макс." => "Max",
+        "За {0} сильнее всего вырос {1}: {2} выделенной памяти (в ОЗУ {3})." => {
+            "Over {0}, {1} grew the most: {2} committed ({3} in RAM)."
+        }
+        "За {0} заметного роста памяти у приложений не обнаружено." => {
+            "No notable app memory growth detected over {0}."
+        }
+        "Поиск приложения" => "Search app",
+        "Только рост (+)" => "Growing only (+)",
+        "Масштаб" => "Scale",
+        "Новые PID" => "New PIDs",
+        "↑ Растёт" => "↑ Growing",
+        "↓ Освободил" => "↓ Freed",
+        "+ Процессы" => "+ Processes",
+        "Незначительно" => "Minor",
+        "Выделено: {0} · В ОЗУ: {1} · Новых: {2}" => {
+            "Committed: {0} · RAM: {1} · New: {2}"
+        }
+        "Изменение выделенной памяти: {0}" => "Committed delta: {0}",
+        "Изменение в ОЗУ: {0}" => "RAM delta: {0}",
+        "Текущая выделенная память: {0}" => "Current committed: {0}",
+        "Текущая память в ОЗУ: {0}" => "Current RAM: {0}",
+        "Новых процессов (PID): {0}" => "New processes (PID): {0}",
+        "Журнал подкачки (последние 60 с)" => "Paging journal (last 60 s)",
+        "Ожидание" => "Waiting",
+        "Пик: {0}" => "Peak: {0}",
+        "· Нажмите на график или выберите пик кнопкой ниже" => {
+            "· Click the chart or pick a peak below"
+        }
+        "В этот момент обращений к pagefile.sys не было — память работала напрямую из ОЗУ." => {
+            "No pagefile.sys activity at this moment — memory was served straight from RAM."
+        }
+        "Эпизод «Компьютер тормозит» (Чёрный ящик ±15 с)" => {
+            "\"PC feels slow\" episode (Black box ±15 s)"
+        }
+        "Ctrl+Alt+F9 активна" => "Ctrl+Alt+F9 active",
+        "Запись по кнопке" => "Button capture",
+        "Нажмите Ctrl+Alt+F9 в любой момент (даже в игре или браузере) — TM сохранит ЦП, ОЗУ, диски, GPU и подкачку за 15 с до и 15 с после нажатия." => {
+            "Press Ctrl+Alt+F9 anytime (even in a game or browser) — TM records CPU, RAM, disks, GPU, and paging for 15 s before and after."
+        }
+        "Записываются ЦП, ОЗУ, диски, GPU и подкачка за 15 секунд до и 15 секунд после нажатия кнопки. Системное сочетание Ctrl+Alt+F9 сейчас недоступно." => {
+            "Records CPU, RAM, disks, GPU, and paging for 15 s before and after clicking. Global hotkey Ctrl+Alt+F9 is unavailable."
+        }
+        "Запись эпизода… ({0} с)" => "Recording episode… ({0} s)",
+        "Открыть папку записей" => "Open recordings folder",
+        "Сохраняется автоматически в %LOCALAPPDATA%\\TM-TaskManager\\Episodes (в окне показаны последние 8 записей)." => {
+            "Auto-saved to %LOCALAPPDATA%\\TM-TaskManager\\Episodes (the window keeps the latest 8)."
+        }
+        "Пик ЦП" => "CPU peak",
+        "Мин. свободно ОЗУ" => "Min free RAM",
+        "Макс. отклик диска" => "Max disk latency",
+        "Пик подкачки" => "Paging peak",
+        "{0} мин {1} с" => "{0} min {1} s",
+        "Все характеристики ({0})" => "All details ({0})",
         _ => return None,
     })
 }

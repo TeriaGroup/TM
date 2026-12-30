@@ -14,6 +14,19 @@ pub(super) struct PageIo {
     transfers: BTreeMap<String, [[u64; 2]; 2]>, // [direction][bytes, completions]
     invalid: bool,
 }
+fn resolve_alias<'a>(aliases: &'a BTreeMap<String, String>, path: &str) -> Option<&'a String> {
+    if path.is_ascii() {
+        aliases
+            .iter()
+            .find(|(alias, _)| alias.eq_ignore_ascii_case(path))
+            .map(|(_, canonical)| canonical)
+    } else if aliases.keys().any(|k| !k.is_ascii()) {
+        aliases.get(&path.to_lowercase())
+    } else {
+        None
+    }
+}
+
 impl PageIo {
     pub fn watch(&mut self, p: &Paging) -> bool {
         let mut aliases = BTreeMap::new();
@@ -40,7 +53,7 @@ impl PageIo {
             .unwrap_or(path)
             .trim_end_matches('\0');
         let mapped = (op != 35)
-            .then(|| self.aliases.get(&path.to_lowercase()))
+            .then(|| resolve_alias(&self.aliases, path))
             .flatten();
         if self.objects.get(&object) == mapped {
             return;
@@ -217,5 +230,45 @@ mod tests {
         s.finish(&mut p, Some(Duration::from_secs(1)), false);
         assert_eq!(p.io, IoStatus::Incomplete);
         assert!(s.objects.is_empty());
+    }
+
+    #[test]
+    fn resolve_alias_handles_ascii_mixed_case_non_ascii_and_misses() {
+        let file = |p: &str, n: &str| PageFile {
+            path: p.into(),
+            nt_path: Some(n.into()),
+            disks: None,
+            policy: None,
+            size: 8192,
+            used: 0,
+            peak: 0,
+            rate: None,
+        };
+        let p = Paging {
+            files: Some(vec![
+                file(r"C:\pagefile.sys", r"\Device\HarddiskVolume1\pagefile.sys"),
+                file(
+                    r"D:\Файл\pagefile.sys",
+                    r"\Device\HarddiskVolume2\Файл\pagefile.sys",
+                ),
+            ]),
+            ..Default::default()
+        };
+        let mut s = PageIo::default();
+        s.watch(&p);
+        assert_eq!(
+            resolve_alias(&s.aliases, r"\DEVICE\harddiskvolume1\PAGEFILE.SYS").map(String::as_str),
+            Some(r"C:\pagefile.sys")
+        );
+        assert_eq!(
+            resolve_alias(&s.aliases, r"c:\PageFile.Sys").map(String::as_str),
+            Some(r"C:\pagefile.sys")
+        );
+        assert_eq!(
+            resolve_alias(&s.aliases, r"d:\файл\PAGEFILE.sys").map(String::as_str),
+            Some(r"D:\Файл\pagefile.sys")
+        );
+        assert!(resolve_alias(&s.aliases, r"C:\Windows\System32\ntdll.dll").is_none());
+        assert!(resolve_alias(&s.aliases, r"D:\другой\pagefile.sys").is_none());
     }
 }

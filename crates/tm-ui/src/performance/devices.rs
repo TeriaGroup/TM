@@ -1,8 +1,12 @@
-use super::{Histories, Theme, chart_for};
+use super::{
+    Histories, Theme, chart_for,
+    workspace::{DASHBOARD_KEY, DeviceActivityTracker, ExperienceMode, PerformanceWorkspace},
+};
 use eframe::egui::{
     self, Color32, FontId, Key, Layout, Modifiers, Rect, RichText, Sense, Stroke, Ui, Vec2,
 };
 use std::time::Instant;
+use tm_windows::i18n::{fmt_tr, tr};
 use tm_windows::performance::{Kind, Resource, Series, Unit};
 
 pub(super) const MIN_WIDTH: f32 = 170.0;
@@ -251,6 +255,16 @@ fn text_line(
     ui.painter().galley(egui::pos2(left, top), galley, color);
 }
 
+pub(super) struct SidebarConfig<'a> {
+    pub workspace: &'a mut PerformanceWorkspace,
+    pub activity: &'a DeviceActivityTracker,
+    pub show_hidden: &'a mut bool,
+    pub show_dashboard: bool,
+    pub search_active: bool,
+    pub recording: bool,
+    pub dashboard_summary: String,
+}
+
 pub(super) struct Cards<'a> {
     pub resources: &'a [&'a Resource],
     pub history: &'a Histories,
@@ -258,8 +272,263 @@ pub(super) struct Cards<'a> {
     pub seconds: u32,
     pub mini_graphs: bool,
 }
+
+fn paint_dashboard_icon(ui: &Ui, rect: Rect, color: Color32) {
+    let gap = 2.5;
+    let w = (rect.width() - gap) * 0.5;
+    let h = (rect.height() - gap) * 0.5;
+    for (cx, cy) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+        let cell = Rect::from_min_size(
+            egui::pos2(rect.left() + cx * (w + gap), rect.top() + cy * (h + gap)),
+            Vec2::new(w, h),
+        );
+        ui.painter().rect_filled(cell, 2.0, color);
+    }
+}
+
+fn handle_card_keys(
+    ui: &mut Ui,
+    response: &egui::Response,
+    order: &[String],
+    index: usize,
+    selected: &mut String,
+) {
+    if response.has_focus()
+        && !egui::Popup::is_any_open(ui.ctx())
+        && ui.memory(|m| m.is_above_modal_layer(ui.layer_id()))
+    {
+        ui.memory_mut(|m| {
+            m.set_focus_lock_filter(
+                response.id,
+                egui::EventFilter {
+                    vertical_arrows: true,
+                    ..Default::default()
+                },
+            )
+        });
+        let target = ui.input_mut(|i| {
+            if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
+                Some((index + 1).min(order.len().saturating_sub(1)))
+            } else if i.consume_key(Modifiers::NONE, Key::ArrowUp) {
+                Some(index.saturating_sub(1))
+            } else if i.consume_key(Modifiers::NONE, Key::Home) {
+                Some(0)
+            } else if i.consume_key(Modifiers::NONE, Key::End) {
+                Some(order.len().saturating_sub(1))
+            } else {
+                None
+            }
+        });
+        if let Some(n) = target
+            && let Some(key) = order.get(n)
+        {
+            selected.clone_from(key);
+            ui.memory_mut(|m| m.request_focus(ui.make_persistent_id(("resource-card", key))));
+        }
+        if response.gained_focus() {
+            response.scroll_to_me(None);
+        }
+    }
+}
+
 impl Cards<'_> {
-    pub fn show(&self, ui: &mut Ui, width: f32, selected: &mut String, spacing: f32) {
+    #[allow(clippy::too_many_arguments)]
+    fn draw_device_card(
+        &self,
+        ui: &mut Ui,
+        r: &Resource,
+        nav_order: &[String],
+        nav_index: usize,
+        selected: &mut String,
+        palette: tm_fluent::Palette,
+        workspace: Option<&mut PerformanceWorkspace>,
+        pinned: bool,
+        muted: bool,
+    ) {
+        let (_, rect) = ui.allocate_space(Vec2::new(ui.available_width(), 68.));
+        let response = ui.interact(
+            rect,
+            ui.make_persistent_id(("resource-card", &r.key)),
+            Sense::click(),
+        );
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::WidgetType::SelectableLabel,
+                ui.is_enabled(),
+                *selected == r.key,
+                &r.title,
+            )
+        });
+        if response.clicked() {
+            selected.clone_from(&r.key);
+        }
+        handle_card_keys(ui, &response, nav_order, nav_index, selected);
+        if let Some(ws) = workspace
+            && ws.mode == ExperienceMode::Expert
+        {
+            let key = r.key.clone();
+            response.context_menu(|ui| {
+                if ws.is_device_pinned(&key) {
+                    if ui.button(tr("Открепить")).clicked() {
+                        ws.toggle_device_pin(&key);
+                        ui.close();
+                    }
+                } else if ui.button(tr("Закрепить сверху")).clicked() {
+                    ws.toggle_device_pin(&key);
+                    ui.close();
+                }
+                if ws.is_device_hidden(&key) {
+                    if ui.button(tr("Вернуть в список")).clicked() {
+                        ws.toggle_device_hidden(&key);
+                        ui.close();
+                    }
+                } else if ui.button(tr("Скрыть из списка")).clicked() {
+                    ws.toggle_device_hidden(&key);
+                    ui.close();
+                }
+                ui.separator();
+                ui.checkbox(
+                    &mut ws.hide_inactive_devices,
+                    tr("Скрывать неактивные устройства"),
+                );
+            });
+        }
+        if !ui.is_rect_visible(rect) {
+            return;
+        }
+        let theme = Theme::for_ui(r.kind, ui);
+        let chosen = *selected == r.key;
+        let primary = if chosen {
+            palette.on_selected
+        } else if response.hovered() {
+            palette.on_control
+        } else if muted && !palette.contrast {
+            palette.muted
+        } else {
+            palette.ink
+        };
+        if chosen || response.hovered() {
+            ui.painter().rect_filled(
+                rect,
+                4.0,
+                if chosen {
+                    ui.visuals().selection.bg_fill
+                } else {
+                    ui.visuals().widgets.hovered.weak_bg_fill
+                },
+            );
+        }
+        if response.has_focus() {
+            ui.painter().rect_stroke(
+                rect.shrink(1.),
+                4.,
+                if palette.contrast {
+                    Stroke::new(2.0_f32, primary)
+                } else {
+                    ui.visuals().selection.stroke
+                },
+                egui::StrokeKind::Inside,
+            );
+        }
+        if chosen {
+            ui.painter().rect_filled(
+                Rect::from_center_size(
+                    egui::pos2(rect.left() + 2.0, rect.center().y),
+                    Vec2::new(3.0, 19.0),
+                ),
+                2.0,
+                if palette.contrast {
+                    palette.on_selected
+                } else {
+                    theme.line
+                },
+            );
+        }
+        let mut left = rect.left() + 10.0;
+        if self.mini_graphs && !r.series.is_empty() {
+            let preview_width = (rect.width() * 0.24).clamp(38.0, 75.0);
+            let mini = Rect::from_center_size(
+                egui::pos2(left + preview_width * 0.5, rect.center().y),
+                Vec2::new(preview_width, 37.0),
+            );
+            let series: Vec<&Series> = if r.kind == Kind::Network {
+                r.series.iter().take(2).collect()
+            } else {
+                vec![&r.series[0]]
+            };
+            chart_for(
+                self.history,
+                r,
+                &series,
+                self.at,
+                self.seconds,
+                theme,
+                false,
+            )
+            .paint(ui, mini);
+            left = mini.right() + 9.0;
+        }
+        let right = rect.right() - if pinned { 16.0 } else { 8.0 };
+        let (caption, extra) = summary(r);
+        let title_y = rect.center().y - if extra.is_some() { 19.0 } else { 10.0 };
+        let secondary = if palette.contrast {
+            primary
+        } else {
+            palette.muted
+        };
+        text_line(
+            ui,
+            &r.title,
+            egui::TextStyle::Button.resolve(ui.style()),
+            primary,
+            left,
+            right,
+            title_y,
+        );
+        if pinned {
+            ui.painter()
+                .circle_filled(egui::pos2(rect.right() - 8.0, title_y), 2.5, theme.line);
+        }
+        text_line(
+            ui,
+            &caption,
+            egui::TextStyle::Small.resolve(ui.style()),
+            secondary,
+            left,
+            rect.right() - 8.0,
+            title_y + 20.0,
+        );
+        if let Some(extra) = &extra {
+            text_line(
+                ui,
+                extra,
+                egui::TextStyle::Small.resolve(ui.style()),
+                secondary,
+                left,
+                rect.right() - 8.0,
+                title_y + 38.0,
+            );
+        }
+        response.on_hover_ui(|ui| {
+            ui.label(RichText::new(&r.title).strong());
+            if !r.model.is_empty() && r.model != caption {
+                ui.label(&r.model);
+            }
+            ui.label(&caption);
+            if let Some(extra) = extra {
+                ui.label(extra);
+            }
+        });
+    }
+
+    pub fn show(
+        &self,
+        ui: &mut Ui,
+        width: f32,
+        selected: &mut String,
+        spacing: f32,
+        sidebar: Option<&mut SidebarConfig<'_>>,
+    ) {
         ui.allocate_ui_with_layout(
             Vec2::new(width, ui.available_height()),
             Layout::top_down(egui::Align::Min),
@@ -280,185 +549,324 @@ impl Cards<'_> {
                             .show(ui, |ui| {
                                 ui.spacing_mut().item_spacing.y = 2.0;
                                 let palette = tm_fluent::Palette::get(ui.ctx());
-                                for (index, &r) in self.resources.iter().enumerate() {
+                                let Some(cfg) = sidebar else {
+                                    let nav_order: Vec<String> =
+                                        self.resources.iter().map(|r| r.key.clone()).collect();
+                                    for (index, &r) in self.resources.iter().enumerate() {
+                                        self.draw_device_card(
+                                            ui, r, &nav_order, index, selected, palette, None,
+                                            false, false,
+                                        );
+                                    }
+                                    return;
+                                };
+
+                                let mut pinned = Vec::new();
+                                for key in &cfg.workspace.pinned_devices {
+                                    if !cfg.workspace.is_device_hidden(key)
+                                        && let Some(&r) =
+                                            self.resources.iter().find(|r| r.key == *key)
+                                    {
+                                        pinned.push(r);
+                                    }
+                                }
+                                let mut primary = Vec::new();
+                                let mut collapsed = Vec::new();
+                                for &r in self.resources {
+                                    if pinned.iter().any(|p| p.key == r.key) {
+                                        continue;
+                                    }
+                                    let hidden = cfg.workspace.is_device_hidden(&r.key);
+                                    let inactive = cfg.workspace.hide_inactive_devices
+                                        && cfg.activity.is_inactive(r);
+                                    if !cfg.search_active
+                                        && *selected != r.key
+                                        && (hidden || inactive)
+                                    {
+                                        collapsed.push(r);
+                                    } else {
+                                        primary.push(r);
+                                    }
+                                }
+
+                                let mut nav_order = Vec::new();
+                                if cfg.show_dashboard {
+                                    nav_order.push(DASHBOARD_KEY.to_owned());
+                                }
+                                nav_order.extend(pinned.iter().map(|r| r.key.clone()));
+                                nav_order.extend(primary.iter().map(|r| r.key.clone()));
+                                if *cfg.show_hidden && !cfg.search_active {
+                                    nav_order.extend(collapsed.iter().map(|r| r.key.clone()));
+                                }
+
+                                let mut nav_idx = 0usize;
+                                if cfg.show_dashboard {
                                     let (_, rect) =
-                                        ui.allocate_space(Vec2::new(ui.available_width(), 68.));
+                                        ui.allocate_space(Vec2::new(ui.available_width(), 60.0));
                                     let response = ui.interact(
                                         rect,
-                                        ui.make_persistent_id(("resource-card", &r.key)),
+                                        ui.make_persistent_id(("resource-card", DASHBOARD_KEY)),
                                         Sense::click(),
                                     );
                                     response.widget_info(|| {
                                         egui::WidgetInfo::selected(
                                             egui::WidgetType::SelectableLabel,
                                             ui.is_enabled(),
-                                            *selected == r.key,
-                                            &r.title,
+                                            *selected == DASHBOARD_KEY,
+                                            tr("Сводка"),
                                         )
                                     });
                                     if response.clicked() {
-                                        selected.clone_from(&r.key);
+                                        *selected = DASHBOARD_KEY.to_owned();
                                     }
-                                    if response.has_focus()
-                                        && !egui::Popup::is_any_open(ui.ctx())
-                                        && ui.memory(|m| m.is_above_modal_layer(ui.layer_id()))
-                                    {
-                                        ui.memory_mut(|m| {
-                                            m.set_focus_lock_filter(
-                                                response.id,
-                                                egui::EventFilter {
-                                                    vertical_arrows: true,
-                                                    ..Default::default()
-                                                },
-                                            )
-                                        });
-                                        let target = ui.input_mut(|i| {
-                                            if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
-                                                Some((index + 1).min(self.resources.len() - 1))
-                                            } else if i.consume_key(Modifiers::NONE, Key::ArrowUp) {
-                                                Some(index.saturating_sub(1))
-                                            } else if i.consume_key(Modifiers::NONE, Key::Home) {
-                                                Some(0)
-                                            } else if i.consume_key(Modifiers::NONE, Key::End) {
-                                                Some(self.resources.len() - 1)
-                                            } else {
-                                                None
-                                            }
-                                        });
-                                        if let Some(n) = target {
-                                            let key = &self.resources[n].key;
-                                            selected.clone_from(key);
-                                            ui.memory_mut(|m| {
-                                                m.request_focus(
-                                                    ui.make_persistent_id(("resource-card", key)),
-                                                )
-                                            });
-                                        }
-                                        if response.gained_focus() {
-                                            response.scroll_to_me(None);
-                                        }
-                                    }
-                                    if !ui.is_rect_visible(rect) {
-                                        continue;
-                                    }
-                                    let theme = Theme::for_ui(r.kind, ui);
-                                    let chosen = *selected == r.key;
-                                    let primary = if chosen {
-                                        palette.on_selected
-                                    } else if response.hovered() {
-                                        palette.on_control
-                                    } else {
-                                        palette.ink
-                                    };
-                                    if chosen || response.hovered() {
-                                        ui.painter().rect_filled(
-                                            rect,
-                                            4.0,
-                                            if chosen {
-                                                ui.visuals().selection.bg_fill
-                                            } else {
-                                                ui.visuals().widgets.hovered.weak_bg_fill
-                                            },
-                                        );
-                                    }
-                                    if response.has_focus() {
-                                        ui.painter().rect_stroke(
-                                            rect.shrink(1.),
-                                            4.,
-                                            if palette.contrast {
-                                                Stroke::new(2.0_f32, primary)
-                                            } else {
-                                                ui.visuals().selection.stroke
-                                            },
-                                            egui::StrokeKind::Inside,
-                                        );
-                                    }
-                                    if chosen {
-                                        ui.painter().rect_filled(
-                                            Rect::from_center_size(
-                                                egui::pos2(rect.left() + 2.0, rect.center().y),
-                                                Vec2::new(3.0, 19.0),
-                                            ),
-                                            2.0,
-                                            if palette.contrast {
-                                                palette.on_selected
-                                            } else {
-                                                theme.line
-                                            },
-                                        );
-                                    }
-                                    let mut left = rect.left() + 10.0;
-                                    if self.mini_graphs && !r.series.is_empty() {
-                                        let preview_width = (rect.width() * 0.24).clamp(38.0, 75.0);
-                                        let mini = Rect::from_center_size(
-                                            egui::pos2(left + preview_width * 0.5, rect.center().y),
-                                            Vec2::new(preview_width, 37.0),
-                                        );
-                                        let series: Vec<&Series> = if r.kind == Kind::Network {
-                                            r.series.iter().take(2).collect()
+                                    handle_card_keys(ui, &response, &nav_order, nav_idx, selected);
+                                    nav_idx += 1;
+                                    if ui.is_rect_visible(rect) {
+                                        let chosen = *selected == DASHBOARD_KEY;
+                                        let accent = if palette.contrast {
+                                            palette.on_selected
                                         } else {
-                                            vec![&r.series[0]]
+                                            Theme::for_ui(Kind::Cpu, ui).line
                                         };
-                                        chart_for(
-                                            self.history,
-                                            r,
-                                            &series,
-                                            self.at,
-                                            self.seconds,
-                                            theme,
-                                            false,
-                                        )
-                                        .paint(ui, mini);
-                                        left = mini.right() + 9.0;
-                                    }
-                                    let right = rect.right() - 8.0;
-                                    let (caption, extra) = summary(r);
-                                    let title_y =
-                                        rect.center().y - if extra.is_some() { 19.0 } else { 10.0 };
-                                    let secondary = if palette.contrast {
-                                        primary
-                                    } else {
-                                        palette.muted
-                                    };
-                                    text_line(
-                                        ui,
-                                        &r.title,
-                                        egui::TextStyle::Button.resolve(ui.style()),
-                                        primary,
-                                        left,
-                                        right,
-                                        title_y,
-                                    );
-                                    text_line(
-                                        ui,
-                                        &caption,
-                                        egui::TextStyle::Small.resolve(ui.style()),
-                                        secondary,
-                                        left,
-                                        right,
-                                        title_y + 20.0,
-                                    );
-                                    if let Some(extra) = &extra {
+                                        let primary_color = if chosen {
+                                            palette.on_selected
+                                        } else if response.hovered() {
+                                            palette.on_control
+                                        } else {
+                                            palette.ink
+                                        };
+                                        if chosen || response.hovered() {
+                                            ui.painter().rect_filled(
+                                                rect,
+                                                4.0,
+                                                if chosen {
+                                                    ui.visuals().selection.bg_fill
+                                                } else {
+                                                    ui.visuals().widgets.hovered.weak_bg_fill
+                                                },
+                                            );
+                                        }
+                                        if response.has_focus() {
+                                            ui.painter().rect_stroke(
+                                                rect.shrink(1.),
+                                                4.,
+                                                if palette.contrast {
+                                                    Stroke::new(2.0_f32, primary_color)
+                                                } else {
+                                                    ui.visuals().selection.stroke
+                                                },
+                                                egui::StrokeKind::Inside,
+                                            );
+                                        }
+                                        if chosen {
+                                            ui.painter().rect_filled(
+                                                Rect::from_center_size(
+                                                    egui::pos2(rect.left() + 2.0, rect.center().y),
+                                                    Vec2::new(3.0, 19.0),
+                                                ),
+                                                2.0,
+                                                accent,
+                                            );
+                                        }
+                                        let left = if self.mini_graphs {
+                                            let preview_width =
+                                                (rect.width() * 0.24).clamp(38.0, 75.0);
+                                            let mini = Rect::from_center_size(
+                                                egui::pos2(
+                                                    rect.left() + 10.0 + preview_width * 0.5,
+                                                    rect.center().y,
+                                                ),
+                                                Vec2::new(preview_width, 37.0),
+                                            );
+                                            let preview_fill = if chosen {
+                                                palette.surface.lerp_to_gamma(accent, 0.12)
+                                            } else {
+                                                palette.surface
+                                            };
+                                            let preview_stroke = if palette.contrast {
+                                                Stroke::new(1.0_f32, primary_color)
+                                            } else if chosen {
+                                                Stroke::new(1.0_f32, accent.gamma_multiply(0.55))
+                                            } else {
+                                                Stroke::new(1.0_f32, palette.border)
+                                            };
+                                            ui.painter().rect(
+                                                mini,
+                                                4.0,
+                                                preview_fill,
+                                                preview_stroke,
+                                                egui::StrokeKind::Inside,
+                                            );
+                                            let icon = Rect::from_center_size(
+                                                mini.center(),
+                                                Vec2::splat(18.0),
+                                            );
+                                            paint_dashboard_icon(ui, icon, accent);
+                                            mini.right() + 9.0
+                                        } else {
+                                            let icon = Rect::from_center_size(
+                                                egui::pos2(rect.left() + 19.0, rect.center().y),
+                                                Vec2::splat(18.0),
+                                            );
+                                            paint_dashboard_icon(ui, icon, accent);
+                                            icon.right() + 10.0
+                                        };
+                                        let right = rect.right() - 8.0;
+                                        let title_y = rect.center().y - 10.0;
                                         text_line(
                                             ui,
-                                            extra,
+                                            tr("Сводка"),
+                                            egui::TextStyle::Button.resolve(ui.style()),
+                                            primary_color,
+                                            left,
+                                            right,
+                                            title_y,
+                                        );
+                                        if cfg.recording {
+                                            ui.painter().circle_filled(
+                                                egui::pos2(rect.right() - 10.0, title_y),
+                                                3.5,
+                                                ui.visuals().error_fg_color,
+                                            );
+                                        }
+                                        let secondary = if palette.contrast {
+                                            primary_color
+                                        } else {
+                                            palette.muted
+                                        };
+                                        let sub = if cfg.dashboard_summary.is_empty() {
+                                            tr("Общая панель датчиков")
+                                        } else {
+                                            cfg.dashboard_summary.as_str()
+                                        };
+                                        text_line(
+                                            ui,
+                                            sub,
                                             egui::TextStyle::Small.resolve(ui.style()),
                                             secondary,
                                             left,
                                             right,
-                                            title_y + 38.0,
+                                            title_y + 20.0,
                                         );
                                     }
-                                    response.on_hover_ui(|ui| {
-                                        ui.label(RichText::new(&r.title).strong());
-                                        if !r.model.is_empty() && r.model != caption {
-                                            ui.label(&r.model);
-                                        }
-                                        ui.label(&caption);
-                                        if let Some(extra) = extra {
-                                            ui.label(extra);
-                                        }
+                                    ui.add_space(2.0);
+                                    ui.separator();
+                                    ui.add_space(2.0);
+                                }
+
+                                for &r in &pinned {
+                                    self.draw_device_card(
+                                        ui,
+                                        r,
+                                        &nav_order,
+                                        nav_idx,
+                                        selected,
+                                        palette,
+                                        Some(cfg.workspace),
+                                        true,
+                                        false,
+                                    );
+                                    nav_idx += 1;
+                                }
+                                for &r in &primary {
+                                    self.draw_device_card(
+                                        ui,
+                                        r,
+                                        &nav_order,
+                                        nav_idx,
+                                        selected,
+                                        palette,
+                                        Some(cfg.workspace),
+                                        false,
+                                        false,
+                                    );
+                                    nav_idx += 1;
+                                }
+                                if !cfg.search_active && !collapsed.is_empty() {
+                                    ui.add_space(4.0);
+                                    let count = collapsed.len().to_string();
+                                    let expanded = *cfg.show_hidden;
+                                    let toggle_text = if expanded {
+                                        fmt_tr("Скрыть неактивные ({0})", &[count])
+                                    } else {
+                                        fmt_tr("Показать ещё ({0})", &[count])
+                                    };
+                                    let (_, row_rect) =
+                                        ui.allocate_space(Vec2::new(ui.available_width(), 28.0));
+                                    let toggle_resp = ui.interact(
+                                        row_rect,
+                                        ui.make_persistent_id("perf-sidebar-toggle-inactive"),
+                                        Sense::click(),
+                                    );
+                                    toggle_resp.widget_info(|| {
+                                        egui::WidgetInfo::labeled(
+                                            egui::WidgetType::Button,
+                                            ui.is_enabled(),
+                                            &toggle_text,
+                                        )
                                     });
+                                    if toggle_resp.clicked() {
+                                        *cfg.show_hidden = !*cfg.show_hidden;
+                                    }
+                                    if ui.is_rect_visible(row_rect) {
+                                        if toggle_resp.hovered() {
+                                            ui.painter().rect_filled(
+                                                row_rect,
+                                                4.0,
+                                                ui.visuals().widgets.hovered.weak_bg_fill,
+                                            );
+                                        }
+                                        let color = if toggle_resp.hovered() {
+                                            palette.on_control
+                                        } else {
+                                            palette.muted
+                                        };
+                                        let cx = row_rect.left() + 14.0;
+                                        let cy = row_rect.center().y;
+                                        let pts = if expanded {
+                                            vec![
+                                                egui::pos2(cx - 3.5, cy - 1.5),
+                                                egui::pos2(cx + 3.5, cy - 1.5),
+                                                egui::pos2(cx, cy + 2.5),
+                                            ]
+                                        } else {
+                                            vec![
+                                                egui::pos2(cx - 1.5, cy - 3.5),
+                                                egui::pos2(cx + 2.5, cy),
+                                                egui::pos2(cx - 1.5, cy + 3.5),
+                                            ]
+                                        };
+                                        ui.painter().add(egui::Shape::convex_polygon(
+                                            pts,
+                                            color,
+                                            Stroke::NONE,
+                                        ));
+                                        text_line(
+                                            ui,
+                                            &toggle_text,
+                                            egui::TextStyle::Small.resolve(ui.style()),
+                                            color,
+                                            row_rect.left() + 24.0,
+                                            row_rect.right() - 8.0,
+                                            row_rect.center().y,
+                                        );
+                                    }
+                                    if *cfg.show_hidden {
+                                        for &r in &collapsed {
+                                            self.draw_device_card(
+                                                ui,
+                                                r,
+                                                &nav_order,
+                                                nav_idx,
+                                                selected,
+                                                palette,
+                                                Some(cfg.workspace),
+                                                false,
+                                                true,
+                                            );
+                                            nav_idx += 1;
+                                        }
+                                    }
                                 }
                             });
                     });

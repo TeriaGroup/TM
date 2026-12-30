@@ -6,6 +6,7 @@ mod disks;
 pub mod extra;
 pub mod gpu_preference;
 mod metadata;
+mod page_state;
 mod system;
 pub(crate) use metadata::{version, version_fields};
 mod network;
@@ -132,6 +133,7 @@ pub struct Collector {
     network: network::Reader,
     inspect_paging: bool,
     paging_wait: Option<Instant>,
+    page_state: page_state::Scanner,
     last: Option<Instant>,
 }
 
@@ -213,6 +215,9 @@ mod trace_tests {
 
 impl Collector {
     pub fn inspect_paging(&mut self, enabled: bool) {
+        if !enabled {
+            self.page_state.stop();
+        }
         self.inspect_paging = enabled;
     }
     pub fn sample_with_paging(
@@ -225,6 +230,17 @@ impl Collector {
                 r.graphics.clone_from(a);
             }
         }
+        if let Some(ws) = rows
+            .iter()
+            .find(|r| r.name.eq_ignore_ascii_case("Memory Compression"))
+            .and_then(|r| r.extra.working_set)
+            .filter(|v| *v > 0)
+        {
+            snapshot.paging.compressed_ram = Some(ws);
+            if let Some(store) = &mut snapshot.paging.compression {
+                store.ram_used = ws;
+            }
+        }
         snapshot.paging.processes = rows
             .iter()
             .map(|r| crate::performance::paging::ProcessMemory {
@@ -233,6 +249,7 @@ impl Collector {
                 commit: r.extra.private_commit(),
                 private_ws: r.extra.private_working_set,
                 page_io: None,
+                breakdown: None,
             })
             .collect();
         if let Some(s) = &mut self.disk {
@@ -244,6 +261,43 @@ impl Collector {
             disks::publication::sample(&mut snapshot.paging, &mut self.paging_wait);
         } else {
             self.paging_wait = None;
+        }
+        if self.inspect_paging {
+            const MIN_SCAN_DIFF: u64 = 64 * 1024;
+            let targets: Vec<ProcessKey> = snapshot
+                .paging
+                .processes
+                .iter()
+                .filter(|pm| {
+                    pm.breakdown.is_none()
+                        && pm.key.pid > 4
+                        && !pm.name.eq_ignore_ascii_case("Memory Compression")
+                        && pm
+                            .commit
+                            .unwrap_or(0)
+                            .saturating_sub(pm.private_ws.unwrap_or(0))
+                            >= MIN_SCAN_DIFF
+                })
+                .map(|pm| pm.key)
+                .collect();
+            self.page_state.update_targets(targets);
+            for pm in &mut snapshot.paging.processes {
+                if pm.breakdown.is_some() || pm.name.eq_ignore_ascii_case("Memory Compression") {
+                    continue;
+                }
+                if let Some(bd) = self.page_state.get(pm.key) {
+                    pm.breakdown = Some(bd);
+                } else if let (Some(c), Some(w)) = (pm.commit, pm.private_ws)
+                    && c.saturating_sub(w) < MIN_SCAN_DIFF
+                {
+                    pm.breakdown = Some(crate::performance::paging::ProcessPageBreakdown {
+                        active_ram: w,
+                        standby_ram: 0,
+                        backed_out: 0,
+                        reserve: c.saturating_sub(w),
+                    });
+                }
+            }
         }
         snapshot.paging.processes.sort_unstable_by(|a, b| {
             let io = |p: &crate::performance::paging::ProcessMemory| {

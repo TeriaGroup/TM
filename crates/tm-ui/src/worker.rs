@@ -115,6 +115,26 @@ fn run(
     let mut monitor = Monitor::new();
     monitor.set_hwinfo_fallback(hwinfo);
     let mut pending: Option<Instant> = None;
+    let mut deferred = std::collections::VecDeque::new();
+    // Prime PDH delta counters, async disk probes, and hardware sensor refresh
+    // before publishing the first sample so even a paused launch shows real values.
+    {
+        let mut prime = monitor.sample();
+        let _ = collector.sample_with_paging(&mut prime);
+        let warmup_end = Instant::now() + Duration::from_millis(500);
+        loop {
+            let remaining = warmup_end.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            match rx.recv_timeout(remaining) {
+                Ok(Command::Stop) | Err(RecvTimeoutError::Disconnected) => return,
+                Ok(Command::Refresh) => break,
+                Ok(cmd) => deferred.push_back(cmd),
+                Err(RecvTimeoutError::Timeout) => break,
+            }
+        }
+    }
     'monitor: loop {
         let cycle = std::time::Instant::now();
         let mut clock = Default::default();
@@ -145,17 +165,23 @@ fn run(
             }
             let next_sample = delay.map(|d| cycle + d);
             let next = next_sample.into_iter().chain(deadline).min();
-            let cmd = match next {
-                Some(end) => match rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
-                    Ok(c) => c,
-                    Err(RecvTimeoutError::Timeout) if Some(end) == deadline => continue,
-                    Err(RecvTimeoutError::Timeout) => break,
-                    Err(RecvTimeoutError::Disconnected) => break 'monitor,
-                },
-                None => match rx.recv() {
-                    Ok(c) => c,
-                    Err(_) => break 'monitor,
-                },
+            let cmd = if let Some(cmd) = deferred.pop_front() {
+                cmd
+            } else {
+                match next {
+                    Some(end) => {
+                        match rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
+                            Ok(c) => c,
+                            Err(RecvTimeoutError::Timeout) if Some(end) == deadline => continue,
+                            Err(RecvTimeoutError::Timeout) => break,
+                            Err(RecvTimeoutError::Disconnected) => break 'monitor,
+                        }
+                    }
+                    None => match rx.recv() {
+                        Ok(c) => c,
+                        Err(_) => break 'monitor,
+                    },
+                }
             };
             match cmd {
                 Command::Stop => break 'monitor,
@@ -230,5 +256,36 @@ mod tests {
             .unwrap();
         assert!(!hardware.resources.is_empty());
         assert!(worker.take().is_none()); // A paused soak samples only its own telemetry.
+    }
+
+    #[test]
+    fn paused_worker_publishes_populated_delta_counters_on_first_sample() {
+        let worker = Worker::new(egui::Context::default(), None, false, |_| {}).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let sample = loop {
+            if let Some(sample) = worker.take() {
+                break sample;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for initial sample"
+            );
+            thread::sleep(Duration::from_millis(25));
+        };
+        assert!(
+            sample
+                .hardware
+                .cpu_percent
+                .is_some_and(|v| (0.0..=100.0).contains(&v)),
+            "first paused sample should already have CPU delta: {:?}",
+            sample.hardware.cpu_percent
+        );
+        assert!(
+            sample
+                .hardware
+                .memory_percent
+                .is_some_and(|v| (0.0..=100.0).contains(&v)),
+            "first paused sample should have memory percent"
+        );
     }
 }

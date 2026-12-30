@@ -13,6 +13,7 @@ fn process(name: &str, pid: u32, born: u64, bytes: u64) -> ProcessMemory {
         commit: Some(bytes),
         private_ws: Some(bytes / 2),
         page_io: None,
+        breakdown: None,
     }
 }
 #[test]
@@ -291,4 +292,76 @@ fn paused_worker_archives_on_deadline_and_flushes_a_partial_episode_on_exit() {
             .contains("Доступно ОЗУ")
     );
     assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 2);
+}
+
+#[test]
+fn compare_window_and_episode_summary_and_verdict_cover_key_states() {
+    let at = Instant::now();
+    let mut history = growth::History::default();
+    let old = [process("app.exe", 1, 10, 100 * 1024 * 1024)];
+    let mid = [process("app.exe", 1, 10, 160 * 1024 * 1024)];
+    let latest = [process("app.exe", 1, 10, 260 * 1024 * 1024)];
+    history.ingest(at, &old);
+    history.ingest(at + Duration::from_secs(120), &mid);
+    history.ingest(at + Duration::from_secs(180), &latest);
+
+    let (span_1m, rows_1m) = history.compare_window(Duration::from_secs(60)).unwrap();
+    assert_eq!(span_1m.as_secs(), 60);
+    assert_eq!(rows_1m[0].commit, Some(100 * 1024 * 1024));
+    assert_eq!(rows_1m[0].current_commit, Some(260 * 1024 * 1024));
+
+    let (span_full, rows_full) = history.compare_window(Duration::MAX).unwrap();
+    assert_eq!(span_full.as_secs(), 180);
+    assert_eq!(rows_full[0].commit, Some(160 * 1024 * 1024));
+
+    let ep = episode::Episode {
+        stamp: "test".into(),
+        saved: None,
+        mark: at,
+        points: vec![
+            Arc::new(episode::Point {
+                at,
+                values: vec![
+                    ("ЦП · Использование".into(), Unit::Percent, Some(25.0)),
+                    ("Доступно ОЗУ".into(), Unit::Bytes, Some(16.0)),
+                    ("Диск 1 · отклик (d1)".into(), Unit::Milliseconds, Some(5.2)),
+                    ("Чтение подкачки".into(), Unit::BytesPerSecond, Some(10.0)),
+                    ("Запись подкачки".into(), Unit::BytesPerSecond, Some(20.0)),
+                ],
+            }),
+            Arc::new(episode::Point {
+                at: at + Duration::from_secs(1),
+                values: vec![
+                    ("ЦП · Использование".into(), Unit::Percent, Some(88.0)),
+                    ("Доступно ОЗУ".into(), Unit::Bytes, Some(4.0)),
+                    (
+                        "Диск 1 · отклик (d1)".into(),
+                        Unit::Milliseconds,
+                        Some(42.5),
+                    ),
+                    ("Чтение подкачки".into(), Unit::BytesPerSecond, Some(50.0)),
+                    ("Запись подкачки".into(), Unit::BytesPerSecond, Some(10.0)),
+                ],
+            }),
+        ],
+    };
+    let es = ep.summary();
+    assert_eq!(es.peak_cpu, Some(88.0));
+    assert_eq!(es.min_avail_ram, Some(4.0));
+    assert_eq!(es.peak_disk_ms, Some(42.5));
+    assert_eq!(es.peak_page_io, Some(60.0));
+
+    let mut book = Recorder::default();
+    book.summary = LiveSummary {
+        ram_used: Some(10),
+        ram_total: Some(100),
+        commit_used: Some(20),
+        commit_limit: Some(100),
+        ..Default::default()
+    };
+    let (_, ok_title, _) = view::health_verdict(&book, at, None);
+    assert!(ok_title.contains("норме"));
+
+    let (_, grow_title, _) = view::health_verdict(&book, at, Some(("leak.exe", 600 * 1024 * 1024)));
+    assert!(grow_title.contains("быстро набирает"));
 }
